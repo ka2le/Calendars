@@ -1,0 +1,613 @@
+package dev.kalle.calendars
+
+import android.Manifest
+import android.content.ContentUris
+import android.content.Intent
+import android.net.Uri
+import android.provider.CalendarContract
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val monthName = DateTimeFormatter.ofPattern("MMMM", Locale.UK)
+private val weekdayName = DateTimeFormatter.ofPattern("EEEE", Locale.UK)
+private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
+
+/*
+ * Calendar views and their agendas share one scrolling page; Event view lists upcoming dates.
+ * The same event rows, drafts and explicit provider write actions serve every view. Month density adapts
+ * to available height, temporarily narrowing to the selected week while typing.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable fun CalendarApp(activity: MainActivity, store: Store, device: DeviceCalendars) {
+    val prefs = remember { activity.getSharedPreferences("view", 0) }
+    var dayText by rememberSaveable { mutableStateOf(prefs.getString("day", LocalDate.now().toString())!!) }
+    var monthText by rememberSaveable { mutableStateOf(prefs.getString("month", YearMonth.now().toString())!!) }
+    var expanded by rememberSaveable { mutableStateOf(prefs.getString("expanded", "")!!) }
+    var viewName by rememberSaveable { mutableStateOf(CalendarView.restored(prefs.getString("mode", null), prefs.getBoolean("titles", true)).name) }
+    val view = CalendarView.valueOf(viewName)
+    var sourcesOpen by rememberSaveable { mutableStateOf(false) }
+    var focusNew by remember { mutableStateOf(false) }
+    var reveal by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val day = LocalDate.parse(dayText); val month = YearMonth.parse(monthText); val book = store.book
+    val today = activity.today
+    val eventView = view == CalendarView.EVENTS
+    var throughText by rememberSaveable { mutableStateOf(prefs.getString("upcoming-through", today.plusMonths(3).toString())!!) }
+    val through = maxOf(today.plusMonths(3), LocalDate.parse(throughText))
+    val queryMonth = if (eventView) YearMonth.from(today) else month
+    val sourceList = listOf(localSource) + device.sources
+    val colors = sourceList.associate { it.id to sourceColor(it) }
+    val headerCount = if (eventView) 1 else 2
+    val list = savedList("page-${view.name}", if (eventView) "upcoming" else "agenda", headerCount)
+    val scope = rememberCoroutineScope(); val snack = remember { SnackbarHostState() }
+    val typing = WindowInsets.isImeVisible
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { activity.watch(); device.refresh(queryMonth) }
+    fun request() { permission.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)) }
+    fun setup() { try { activity.startActivity(Intent(Settings.ACTION_SYNC_SETTINGS)) } catch (e: Exception) { notice = "Account settings could not be opened: ${e.message}" } }
+    fun undo(e: EventDraft) { scope.launch { if (snack.showSnackbar("${e.title.ifBlank { "Event draft" }} removed", "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) { store.edit(e); expanded = e.id } } }
+    fun removeLocal(e: EventDraft) { store.change { it.copy(local = it.local.filterNot { v -> v.id == e.id }, drafts = it.drafts.filterNot { v -> v.id == e.id }) }; expanded = ""; undo(e) }
+    fun add(date: LocalDate = if (eventView) today else day) { val e = newEvent(book.destination, date); store.edit(e); expanded = e.id; focusNew = true; reveal = e.id }
+    fun goToday() { dayText = today.toString(); monthText = YearMonth.from(today).toString(); expanded = ""; scope.launch { list.animateScrollToItem(0) } }
+    SideEffect { activity.month = queryMonth; prefs.edit().putString("day", dayText).putString("month", monthText).putString("expanded", expanded).putString("mode", viewName).putString("upcoming-through", through.toString()).apply() }
+    LaunchedEffect(queryMonth, eventView, through) { device.refresh(queryMonth, if (eventView) through else null) }
+    BackHandler(expanded.isNotEmpty() || sourcesOpen) { if (sourcesOpen) sourcesOpen = false else expanded = "" }
+    val originals = device.events.associateBy { it.id }
+    val events = (book.local + device.events.map { e -> book.drafts.firstOrNull { it.id == e.id } ?: e } + book.drafts.filter { it.id !in originals }).distinctBy { it.id }
+    val visible = events.filter { it.source in book.selected || it.id == expanded }
+    val hasDeviceCalendars = device.permission && device.sources.any { it.id in book.selected }
+    val lines = if (eventView) upcomingLines(visible, today, if (hasDeviceCalendars) through else LocalDate.MAX, expanded)
+        else visible.filter { it.onDay(day) || it.id == expanded }.sortedWith(agendaOrder).map { AgendaLine.Event(it, day) }
+    LaunchedEffect(reveal, lines.map { it.key }, view) { reveal?.let { id -> val index = lines.indexOfFirst { it.key == id }; if (index >= 0) { list.animateScrollToItem(index + headerCount); reveal = null } } }
+    // Load another window on reaching the end. An empty window offers a local continuation instead
+    // of repeatedly querying an unbounded recurrence series while the user is standing still.
+    var autoLoadedThrough by rememberSaveable { mutableStateOf("") }
+    val lastEventDate = lines.filterIsInstance<AgendaLine.Event>().maxOfOrNull { it.day }
+    val nearEnd by remember(list) { derivedStateOf { list.layoutInfo.visibleItemsInfo.any { it.key == "later" } } }
+    LaunchedEffect(eventView, nearEnd, device.reading, through, lastEventDate) {
+        if (eventView && nearEnd && !device.reading && device.error == null && device.permission &&
+            device.sources.any { it.id in book.selected } && lastEventDate != null &&
+            lastEventDate > through.minusMonths(3) && autoLoadedThrough != through.toString()) {
+            autoLoadedThrough = through.toString(); throughText = through.plusMonths(3).toString()
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Page)) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            TopBar(sourcesOpen, sourceList.filter { it.id in book.selected }.map { sourceColor(it) }, !sourcesOpen &&
+                (list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 || (!eventView && (day != today || month != YearMonth.from(today)))), today,
+                view = view, selectView = { next ->
+                    viewName = next.name
+                    if (next == CalendarView.WEEK && YearMonth.from(day) != month) dayText = month.atDay(1).toString()
+                }, toggle = { sourcesOpen = !sourcesOpen }, goToday = ::goToday)
+            store.error?.let { Banner(it, Berry, "Retry opening local events", store::retry) }
+            notice?.let { Banner(it, Meadow, "Dismiss") { notice = null } }
+            device.error?.let { Banner(it, Berry, "Retry reading calendars") { device.refresh(queryMonth) } }
+            if (sourcesOpen) SourcePanel(sourceList, book.selected, device.permission, { source -> store.change { it.copy(selected = if (source in it.selected) it.selected - source else it.selected + source) } },
+                ::request, ::setup) { activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}"))) }
+            else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                // Rows of titles per week that still leave ~170dp for the day's events below. With the keyboard up,
+                // or on a screen too short even for the compact month, only the selected week is shown.
+                val weeks = weeksOf(month).size
+                val fit = (((maxHeight - 96.dp - 72.dp - 170.dp) / weeks - 30.dp) / 16.dp).toInt().coerceIn(0, 4)
+                val oneWeek = typing || maxHeight < (weeks * 56 + 96 + 72 + 150).dp
+                // Use the available page for the week, retaining its title, day heading and one agenda row.
+                val weekHeight = if (typing) 118.dp else (maxHeight - 64.dp - 160.dp * LocalDensity.current.fontScale).coerceAtLeast(160.dp)
+                LazyColumn(Modifier.fillMaxSize().semantics { contentDescription = "Calendar page" }, state = list,
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!eventView) item(key = "calendar", contentType = "calendar") {
+                        MonthCard(month, day, today, events.filter { it.source in book.selected }, colors,
+                            lanes = if (view == CalendarView.MONTH_COMPACT) 0 else if (oneWeek || view == CalendarView.WEEK) 4 else fit,
+                            weekOnly = oneWeek || view == CalendarView.WEEK, weekView = view == CalendarView.WEEK,
+                            weekHeight = weekHeight, openEvent = { event, date ->
+                                dayText = date.toString(); monthText = YearMonth.from(date).toString(); expanded = event.id; reveal = event.id
+                            },
+                            moveWeek = { d -> dayText = d.toString(); monthText = YearMonth.from(d).toString(); expanded = "" },
+                            move = { monthText = it.toString() }) { d ->
+                            dayText = d.toString(); monthText = YearMonth.from(d).toString(); expanded = ""
+                        }
+                    }
+                    item(key = "agenda-header", contentType = "header") {
+                        if (eventView) UpcomingHeader { add(today) } else DayHeader(day, today) { add() }
+                    }
+                    if (lines.isEmpty()) item(key = "empty") {
+                        Text(if (book.selected.isEmpty()) "Choose calendars to show." else if (eventView) "No upcoming events" else "No events", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = Body, color = Quiet)
+                    }
+                    items(lines, key = { it.key }, contentType = { if (it is AgendaLine.Date) "date" else "event" }) { line ->
+                        if (line is AgendaLine.Date) UpcomingDate(line.day, today)
+                        else if (line is AgendaLine.Event) {
+                            val e = line.event
+                            val source = sourceList.firstOrNull { it.id == e.source }; val pending = book.drafts.any { it.id == e.id }
+                            EventRow(e, source, expanded == e.id, focusNew && expanded == e.id, { focusNew = false }, { expanded = if (expanded == e.id) "" else e.id }, sourceList, today,
+                                modifier = Modifier.animateItem(),
+                                edit = { next -> store.edit(next) },
+                                changeSource = { s -> store.change { it.copy(destination = s) }; store.edit(e.copy(source = s)) },
+                                remove = {
+                                    if (e.source == "local" || e.providerId == null) removeLocal(e)
+                                    else device.write(e, true, queryMonth) { store.change { it.copy(drafts = it.drafts.filterNot { d -> d.id == e.id }) }; expanded = ""; notice = "Event deleted in Android Calendar Provider. Account sync is managed by Android." }
+                                },
+                                pending = pending, busy = device.writing,
+                                apply = {
+                                    if (!device.canWrite()) request()
+                                    else device.write(e, month = queryMonth) { store.change { it.copy(drafts = it.drafts.filterNot { d -> d.id == e.id }) }; expanded = ""; notice = "Saved to Android Calendar Provider. Account sync is managed by Android." }
+                                },
+                                discard = { val original = originals[e.id]; store.change { it.copy(drafts = it.drafts.filterNot { d -> d.id == e.id }) }; if (original == null) expanded = "" },
+                                systemEdit = {
+                                    try {
+                                        activity.startActivity(Intent(Intent.ACTION_EDIT, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, e.providerId!!))
+                                            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, e.instanceBegin ?: 0).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, e.bounds().second))
+                                    } catch (ex: Exception) { notice = "No system calendar editor is available. Install or enable a calendar app to edit recurring events." }
+                                },
+                                addAnother = { add(line.day) })
+                        }
+                    }
+                    if (eventView && device.permission && device.sources.any { it.id in book.selected } && book.selected.isNotEmpty()) item(key = "later") {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Device events through " + through.format(longDate), style = Small, color = Quiet)
+                            TextButton(enabled = !device.reading, onClick = { throughText = through.plusMonths(3).toString() }) {
+                                Text(if (device.reading) "Loading…" else "Show later events")
+                            }
+                        }
+                    }
+                    item(key = "connection") { ConnectionCard(device.permission, device.sources.isNotEmpty(), ::request, ::setup) }
+                }
+            }
+        }
+        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
+    }
+}
+
+// ---- Top bar ------------------------------------------------------------------------------------------------
+
+@Composable fun TopBar(open: Boolean, colors: List<Color>, showToday: Boolean, today: LocalDate, view: CalendarView,
+                      selectView: (CalendarView) -> Unit, toggle: () -> Unit, goToday: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clip(CircleShape).background(Mist).clickable(onClick = toggle).heightIn(min = 44.dp).padding(start = 12.dp, end = 16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (!open) ColorStack(colors)
+            Text(if (open) "Done" else "Calendars", style = Body.copy(fontWeight = FontWeight.SemiBold), color = Ink)
+        }
+        Spacer(Modifier.weight(1f))
+        AnimatedVisibility(showToday, enter = fadeIn() + scaleIn(initialScale = .8f), exit = fadeOut() + scaleOut(targetScale = .8f)) { TodayTile(today, goToday) }
+        if (!open) ViewDropdown(view, selectView)
+    }
+}
+
+/** Uses the same anchored menu and dismissal contract as the event's calendar destination. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun ViewDropdown(view: CalendarView, select: (CalendarView) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+            tooltip = { PlainTooltip { Text(view.label) } }, state = rememberTooltipState()) {
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = "Choose calendar view", role = Role.Button) { open = true }
+                .semantics { contentDescription = "Calendar view"; stateDescription = view.label }, contentAlignment = Alignment.Center) {
+                ViewIcon(view)
+            }
+        }
+        DropdownMenu(open, { open = false }) {
+            CalendarView.entries.forEach { option ->
+                DropdownMenuItem(text = { Text(option.label, style = if (view == option) Body.copy(fontWeight = FontWeight.SemiBold) else Body, color = Ink) },
+                    leadingIcon = { ViewIcon(option, if (view == option) SkyDeep else Ink) },
+                    modifier = Modifier.background(if (view == option) tint(Sky, .12f) else Color.Transparent).semantics { selected = view == option },
+                    onClick = { open = false; select(option) })
+            }
+        }
+    }
+}
+
+/** The selected calendars' colours, overlapping like a fanned stack. */
+@Composable fun ColorStack(colors: List<Color>) {
+    val shown = colors.take(4)
+    if (shown.isEmpty()) return
+    Box(Modifier.padding(end = 8.dp).size(width = (14 + 9 * (shown.size - 1)).dp, height = 14.dp)) {
+        shown.forEachIndexed { i, c -> Box(Modifier.offset(x = (9 * i).dp).size(14.dp).background(Mist, CircleShape).padding(2.dp).background(c, CircleShape)) }
+    }
+}
+
+/** A short label under a control, on long-press: the on-demand explanation for an icon. */
+@Composable fun LongPressHint(text: String, show: Boolean, dismiss: () -> Unit) {
+    LaunchedEffect(show) { if (show) { delay(1600); dismiss() } }
+    val below = with(LocalDensity.current) { 46.dp.roundToPx() }
+    if (show) Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, below), onDismissRequest = dismiss) {
+        Text(text, Modifier.background(Ink, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 6.dp), color = Color.White, style = Small)
+    }
+}
+
+/** The launcher icon in miniature, today's date over this month's scene. Shown once you have browsed away. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable fun TodayTile(today: LocalDate, onClick: () -> Unit) {
+    var hint by remember { mutableStateOf(false) }
+    Box {
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp))
+            .combinedClickable(onClickLabel = "Go to today", onLongClick = { hint = true }, onClick = onClick)
+            .semantics { contentDescription = "Today, " + today.format(longDate); role = Role.Button }, contentAlignment = Alignment.Center) {
+            // The layers are drawn on the launcher's 108dp canvas, of which the middle 72dp is visible.
+            Image(painterResource(MonthScenes[today.monthValue - 1]), null, Modifier.requiredSize(63.dp), contentScale = ContentScale.FillBounds)
+            Image(painterResource(DateNumerals[today.dayOfMonth - 1]), null, Modifier.requiredSize(63.dp), contentScale = ContentScale.FillBounds)
+        }
+        LongPressHint("Today", hint) { hint = false }
+    }
+}
+
+@Composable fun Banner(text: String, color: Color, action: String, onAction: () -> Unit) {
+    Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clip(CardShape).background(tint(color, .12f)).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), style = Small.copy(fontSize = 14.sp, lineHeight = 19.sp), color = shade(color))
+        TextButton(onClick = onAction) { Text(action, color = shade(color)) }
+    }
+}
+
+// ---- Month --------------------------------------------------------------------------------------------------
+
+fun weeksOf(month: YearMonth): List<LocalDate> {
+    val start = gridStart(month)
+    val weeks = if (start.plusDays(35) <= month.atEndOfMonth()) 6 else 5
+    return (0 until weeks).map { start.plusDays(it * 7L) }
+}
+
+fun Modifier.monthSwipe(month: YearMonth, move: (YearMonth) -> Unit): Modifier = pointerInput(month) {
+    val threshold = 56.dp.toPx()
+    var drag = 0f
+    detectHorizontalDragGestures(onDragStart = { drag = 0f },
+        onDragEnd = { if (drag > threshold) move(month.minusMonths(1)) else if (drag < -threshold) move(month.plusMonths(1)) }) { change, amount -> drag += amount; change.consume() }
+}
+
+/** Text that reads on a calendar's colour. */
+fun onColor(c: Color) = if (c.luminance() > .55f) Ink else Color.White
+
+private fun dayLabel(d: LocalDate, count: Int) = d.format(longDate) + when (count) { 0 -> ""; 1 -> ", 1 event"; else -> ", $count events" }
+
+/**
+ * The browsing month. With [lanes] > 0 each day lists its events by title, multi-day events as one bar across
+ * their days and "+n" for the rest; with 0 it is compact, with a dot per event and bars for multi-day ones.
+ */
+@Composable fun MonthCard(month: YearMonth, day: LocalDate, today: LocalDate, events: List<EventDraft>, colors: Map<String, Color>, lanes: Int, weekOnly: Boolean,
+                          weekView: Boolean, weekHeight: androidx.compose.ui.unit.Dp, openEvent: (EventDraft, LocalDate) -> Unit,
+                          moveWeek: (LocalDate) -> Unit, move: (YearMonth) -> Unit, select: (LocalDate) -> Unit) {
+    val spans = remember(events) { events.mapNotNull { e -> e.dayRange()?.let { Span(e.id, it, e.allDay, runCatching { e.bounds().first }.getOrDefault(Long.MAX_VALUE)) } } }
+    val names = remember(events) { events.associate { it.id to it.title.ifBlank { "Untitled" } } }
+    val tints = remember(events, colors) { events.associate { it.id to (colors[it.source] ?: Quiet) } }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(28.dp)).background(Brush.verticalGradient(listOf(SkyTop, SkyBottom)))
+        .animateContentSize().padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 6.dp)) {
+        if (weekView) WeekTitle(day, moveWeek) else MonthTitle(month, move, big = true)
+        if (weekView) {
+            WeekGrid(day, today, events, colors, weekHeight, select, openEvent)
+        } else {
+        WeekdayHeader(weekNumbers = true)
+        AnimatedContent(month, Modifier.monthSwipe(month, move), label = "month", transitionSpec = {
+            val dir = if (targetState > initialState) 1 else -1
+            (slideInHorizontally { it * dir / 3 } + fadeIn()) togetherWith (slideOutHorizontally { -it * dir / 3 } + fadeOut()) using SizeTransform(clip = false)
+        }) { m ->
+            val all = weeksOf(m)
+            val shown = if (weekOnly) all.filter { day in Days(it, it.plusDays(6)) }.ifEmpty { all.take(1) } else all
+            Column {
+                shown.forEach { monday ->
+                    if (lanes > 0) TitledWeek(monday, m, day, today, spans, names, tints, lanes, select)
+                    else CompactWeek(monday, m, day, today, spans, tints, select)
+                }
+            }
+        }
+        }
+    }
+}
+
+@Composable fun MonthTitle(month: YearMonth, move: (YearMonth) -> Unit, big: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(start = if (big) 14.dp else 6.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(buildAnnotatedString {
+            withStyle(SpanStyle(color = Ink, fontWeight = FontWeight.SemiBold)) { append(month.format(monthName)) }
+            withStyle(SpanStyle(color = Quiet, fontWeight = FontWeight.Medium)) { append(" " + month.year) }
+        }, Modifier.weight(1f).semantics { heading() }, style = TextStyle(fontFamily = Round, fontSize = if (big) 26.sp else 17.sp))
+        RoundButton("Previous month", if (big) 42 else 36, Color.White.copy(alpha = if (big) .75f else 1f), onClick = { move(month.minusMonths(1)) }) { Chevron(Ink, left = true) }
+        Spacer(Modifier.width(6.dp))
+        RoundButton("Next month", if (big) 42 else 36, Color.White.copy(alpha = if (big) .75f else 1f), onClick = { move(month.plusMonths(1)) }) { Chevron(Ink, left = false) }
+    }
+}
+
+fun Modifier.weekSwipe(day: LocalDate, move: (LocalDate) -> Unit): Modifier = pointerInput(day) {
+    val threshold = 56.dp.toPx(); var drag = 0f
+    detectHorizontalDragGestures(onDragStart = { drag = 0f }, onDragEnd = {
+        if (drag > threshold) move(day.minusWeeks(1)) else if (drag < -threshold) move(day.plusWeeks(1))
+    }) { change, amount -> drag += amount; change.consume() }
+}
+
+@Composable private fun WeekTitle(day: LocalDate, move: (LocalDate) -> Unit) {
+    val monday = day.minusDays((day.dayOfWeek.value - 1).toLong()); val sunday = monday.plusDays(6)
+    val date = DateTimeFormatter.ofPattern("d MMM", Locale.UK)
+    Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(monday.format(date) + " – " + sunday.format(date) + " " + sunday.year,
+            Modifier.weight(1f).semantics { heading() }, style = TextStyle(fontFamily = Round, fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Ink))
+        RoundButton("Previous week", 42, Color.White.copy(alpha = .75f), { move(day.minusWeeks(1)) }) { Chevron(Ink, left = true) }
+        Spacer(Modifier.width(6.dp))
+        RoundButton("Next week", 42, Color.White.copy(alpha = .75f), { move(day.plusWeeks(1)) }) { Chevron(Ink, left = false) }
+    }
+}
+
+@Composable fun WeekdayHeader(weekNumbers: Boolean) {
+    val style = TextStyle(fontFamily = Sans, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = Quiet, textAlign = TextAlign.Center)
+    Row(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
+        if (weekNumbers) Text("Wk", Modifier.width(26.dp), style = style.copy(fontWeight = FontWeight.Normal, fontSize = 10.sp))
+        listOf("M", "T", "W", "T", "F", "S", "S").forEach { Text(it, Modifier.weight(1f), style = style) }
+    }
+}
+
+@Composable private fun WeekNumber(monday: LocalDate, height: Int) {
+    Box(Modifier.width(26.dp).height(height.dp), contentAlignment = Alignment.Center) {
+        Text(week(monday).toString(), style = TextStyle(fontFamily = Round, fontSize = 11.sp, color = Quiet.copy(alpha = .8f)))
+    }
+}
+
+@Composable private fun DayNumber(d: LocalDate, inMonth: Boolean, chosen: Boolean, isToday: Boolean, size: Int, fontSize: Int) {
+    Box(Modifier.size(size.dp).background(if (isToday) Sky else Color.Transparent, CircleShape), contentAlignment = Alignment.Center) {
+        Text(d.dayOfMonth.toString(), style = TextStyle(fontFamily = Round, fontSize = fontSize.sp,
+            fontWeight = if (isToday || chosen) FontWeight.SemiBold else FontWeight.Medium,
+            color = when { isToday -> Color.White; !inMonth -> Ink.copy(alpha = .3f); else -> Ink }))
+    }
+}
+
+/** Each day lists its events: one-day events as chips, multi-day ones as a bar across their days. */
+@Composable fun TitledWeek(monday: LocalDate, month: YearMonth, day: LocalDate, today: LocalDate, spans: List<Span>, names: Map<String, String>, tints: Map<String, Color>,
+                           lanes: Int, select: (LocalDate) -> Unit) {
+    val layout = remember(monday, spans, lanes) { layoutWeek(monday, spans, lanes, singles = true) }
+    val byId = remember(spans) { spans.associateBy { it.id } }
+    Row(Modifier.fillMaxWidth().height((30 + 16 * lanes).dp)) {
+        WeekNumber(monday, 28)
+        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+            val col = maxWidth / 7
+            Row(Modifier.fillMaxSize()) {
+                repeat(7) { i ->
+                    val d = monday.plusDays(i.toLong()); val chosen = d == day
+                    Box(Modifier.weight(1f).fillMaxHeight().padding(1.dp).clip(RoundedCornerShape(10.dp)).background(if (chosen) Color.White else Color.Transparent)
+                        .clickable { select(d) }.semantics { contentDescription = dayLabel(d, layout.counts[i]); if (chosen) selected = true }) {
+                        Box(Modifier.align(Alignment.TopCenter).padding(top = 2.dp)) { DayNumber(d, YearMonth.from(d) == month, chosen, d == today, 24, 13) }
+                        if (layout.hidden[i] > 0) Text("+${layout.hidden[i]}", Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 3.dp),
+                            style = TextStyle(fontFamily = Round, fontWeight = FontWeight.Medium, fontSize = 10.sp, color = Quiet))
+                    }
+                }
+            }
+            layout.placed.forEach { p ->
+                val s = byId[p.id] ?: return@forEach; val c = tints[p.id] ?: Quiet
+                val solid = s.allDay || s.days.multi
+                val faded = (p.first..p.last).none { YearMonth.from(monday.plusDays(it.toLong())) == month }
+                val startInset = if (p.opensLeft) 0.dp else 3.dp; val endInset = if (p.opensRight) 0.dp else 3.dp
+                val shape = RoundedCornerShape(topStart = if (p.opensLeft) 0.dp else 4.dp, bottomStart = if (p.opensLeft) 0.dp else 4.dp,
+                    topEnd = if (p.opensRight) 0.dp else 4.dp, bottomEnd = if (p.opensRight) 0.dp else 4.dp)
+                Box(Modifier.offset(x = col * p.first + startInset, y = (29 + 16 * p.lane).dp).size(width = col * (p.last - p.first + 1) - startInset - endInset, height = 14.dp)
+                    .alpha(if (faded) .45f else 1f).clip(shape).background(if (solid) c else tint(c, .26f)), contentAlignment = Alignment.CenterStart) {
+                    if (!solid) Box(Modifier.width(2.dp).fillMaxHeight().background(c))
+                    Text(names[p.id] ?: "", Modifier.padding(start = if (solid) 4.dp else 5.dp, end = 2.dp), maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
+                        style = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Medium, fontSize = 10.sp, lineHeight = 12.sp, color = if (solid) onColor(c) else Ink))
+                }
+            }
+        }
+    }
+}
+
+/** The compact month: a dot per one-day event and bars for multi-day ones, in their calendars' colours. */
+@Composable fun CompactWeek(monday: LocalDate, month: YearMonth, day: LocalDate, today: LocalDate, spans: List<Span>, tints: Map<String, Color>, select: (LocalDate) -> Unit) {
+    val layout = remember(monday, spans) { layoutWeek(monday, spans, 2, singles = false) }
+    val barred = remember(layout) { layout.placed.map { it.id }.toSet() }
+    Row(Modifier.fillMaxWidth().height(56.dp)) {
+        WeekNumber(monday, 40)
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            Row(Modifier.fillMaxSize()) {
+                repeat(7) { i ->
+                    val d = monday.plusDays(i.toLong()); val chosen = d == day; val inMonth = YearMonth.from(d) == month
+                    val dots = spans.filter { it.id !in barred && d in it.days }.map { tints[it.id] ?: Quiet }
+                    Box(Modifier.weight(1f).fillMaxHeight().padding(2.dp).clip(RoundedCornerShape(14.dp)).background(if (chosen) Color.White else Color.Transparent)
+                        .clickable { select(d) }.semantics { contentDescription = dayLabel(d, layout.counts[i]); if (chosen) selected = true }) {
+                        Column(Modifier.fillMaxWidth().padding(top = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            DayNumber(d, inMonth, chosen, d == today, 30, 16)
+                            Row(Modifier.padding(top = 2.dp).height(5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                dots.take(4).forEach { Box(Modifier.size(5.dp).background(if (inMonth) it else it.copy(alpha = .4f), CircleShape)) }
+                            }
+                        }
+                    }
+                }
+            }
+            if (layout.placed.isNotEmpty()) Canvas(Modifier.matchParentSize()) {
+                val col = size.width / 7f; val h = 4.dp.toPx(); val inset = 6.dp.toPx()
+                layout.placed.forEach { b ->
+                    val left = b.first * col + if (b.opensLeft) 0f else inset
+                    val right = (b.last + 1) * col - if (b.opensRight) 0f else inset
+                    val top = size.height - 3.dp.toPx() - h - if (b.lane == 0) h + 2.dp.toPx() else 0f
+                    drawRoundRect(tints[b.id] ?: Quiet, Offset(left, top), Size(right - left, h), CornerRadius(h / 2))
+                }
+            }
+        }
+    }
+}
+
+// ---- Day ----------------------------------------------------------------------------------------------------
+
+@Composable private fun UpcomingHeader(add: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Upcoming", Modifier.weight(1f).semantics { heading() }, style = TextStyle(fontFamily = Round, fontWeight = FontWeight.SemiBold, fontSize = 26.sp, color = Ink))
+        Button(onClick = add, colors = ButtonDefaults.buttonColors(containerColor = Sun, contentColor = Ink), contentPadding = PaddingValues(horizontal = 20.dp),
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("+ Event", style = Body.copy(fontWeight = FontWeight.SemiBold)) }
+    }
+}
+
+@Composable private fun UpcomingDate(day: LocalDate, today: LocalDate) {
+    Text((if (day == today) "Today · " else "") + day.format(longDate),
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 2.dp).semantics { heading() },
+        style = Body.copy(fontWeight = FontWeight.SemiBold), color = if (day == today) SkyDeep else Ink)
+}
+
+@Composable fun DayHeader(day: LocalDate, today: LocalDate, add: () -> Unit) {
+    val relative = when (day) { today -> "Today, "; today.plusDays(1) -> "Tomorrow, "; today.minusDays(1) -> "Yesterday, "; else -> "" }
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(relative + day.format(weekdayName), style = Body.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), color = if (day == today) SkyDeep else Quiet)
+            Text(day.format(dayMonthName) + if (day.year != today.year) " " + day.year else "", style = TextStyle(fontFamily = Round, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, color = Ink))
+        }
+        Button(onClick = add, colors = ButtonDefaults.buttonColors(containerColor = Sun, contentColor = Ink), contentPadding = PaddingValues(horizontal = 20.dp),
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("+ Event", style = Body.copy(fontWeight = FontWeight.SemiBold)) }
+    }
+}
+
+@Composable fun ConnectionCard(permission: Boolean, hasSources: Boolean, request: () -> Unit, setup: () -> Unit) {
+    if (permission && hasSources) return
+    Column(Modifier.padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth().clip(CardShape).background(Mist).padding(start = 18.dp, end = 8.dp, top = 16.dp, bottom = 6.dp)) {
+        Text(if (!permission) "Google & device calendars" else "No synced calendars", style = Body.copy(fontWeight = FontWeight.SemiBold), color = Ink)
+        Text(if (!permission) "Use the calendars synced by your phone’s Google account. Local events work offline." else "Add a Google account and enable Calendar sync in Android settings.",
+            Modifier.padding(top = 4.dp, end = 10.dp, bottom = 4.dp), style = Small.copy(fontSize = 14.sp, lineHeight = 19.sp), color = Quiet)
+        if (!permission) TextButton(onClick = request) { Text("Allow calendar access") }
+        TextButton(onClick = setup) { Text(if (!permission) "Account & calendar sync settings" else "Set up calendar sync") }
+    }
+}
+
+// ---- Calendars ----------------------------------------------------------------------------------------------
+
+@Composable fun SourcePanel(sources: List<Source>, selected: Set<String>, allowed: Boolean, toggle: (String) -> Unit, request: () -> Unit, setup: () -> Unit, appSettings: () -> Unit) {
+    LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 32.dp)) {
+        sources.groupBy { it.account }.forEach { (account, group) ->
+            item(key = "account-$account") { Text(account, Modifier.padding(start = 12.dp, top = 16.dp, bottom = 4.dp).semantics { heading() }, style = Small.copy(fontWeight = FontWeight.SemiBold), color = Quiet) }
+            items(group, key = { it.id }) { s -> SourceRow(s, s.id in selected) { toggle(s.id) } }
+        }
+        item(key = "access") {
+            Column(Modifier.padding(top = 20.dp).fillMaxWidth().clip(CardShape).background(Mist).padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 6.dp)) {
+                if (!allowed) {
+                    Text("Allow access to Google calendars already synced to this phone.", Modifier.padding(top = 4.dp, end = 10.dp, bottom = 4.dp), style = Small.copy(fontSize = 14.sp, lineHeight = 19.sp), color = Quiet)
+                    TextButton(onClick = request) { Text("Allow calendar access") }
+                    TextButton(onClick = appSettings) { Text("Calendar permission settings") }
+                }
+                TextButton(onClick = setup) { Text("Account & calendar sync settings") }
+            }
+        }
+    }
+}
+
+@Composable fun SourceRow(s: Source, checked: Boolean, toggle: () -> Unit) {
+    val color = sourceColor(s)
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).toggleable(checked, role = Role.Checkbox, onValueChange = { toggle() }).heightIn(min = 56.dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        ColorCheck(checked, color)
+        Column(Modifier.weight(1f).padding(start = 14.dp, top = 6.dp, bottom = 6.dp)) {
+            Text(s.name, style = Body.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium), color = Ink)
+            if (!s.writable) Text("Read-only", style = Small, color = Quiet)
+        }
+    }
+}
+
+/** A checkbox in the calendar's own colour, so the list doubles as the colour key. */
+@Composable fun ColorCheck(checked: Boolean, color: Color) {
+    val mark = onColor(color)
+    Canvas(Modifier.size(24.dp)) {
+        val r = CornerRadius(7.dp.toPx())
+        if (checked) {
+            drawRoundRect(color, cornerRadius = r)
+            val p = Path().apply { moveTo(size.width * .27f, size.height * .52f); lineTo(size.width * .44f, size.height * .68f); lineTo(size.width * .74f, size.height * .34f) }
+            drawPath(p, mark, style = Stroke(2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        } else {
+            val w = 2.dp.toPx()
+            drawRoundRect(color, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), r, style = Stroke(w))
+        }
+    }
+}
+
+// ---- Small shared pieces ------------------------------------------------------------------------------------
+
+@Composable fun RoundButton(label: String, size: Int, background: Color, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(Modifier.size(size.dp).clip(CircleShape).background(background).clickable(onClick = onClick).semantics { contentDescription = label; role = Role.Button },
+        contentAlignment = Alignment.Center) { content() }
+}
+
+@Composable fun Chevron(color: Color, left: Boolean = false, up: Boolean = false, down: Boolean = false) {
+    Canvas(Modifier.size(12.dp)) {
+        val w = size.width; val h = size.height
+        val p = Path().apply {
+            when {
+                up -> { moveTo(w * .12f, h * .68f); lineTo(w * .5f, h * .3f); lineTo(w * .88f, h * .68f) }
+                down -> { moveTo(w * .12f, h * .32f); lineTo(w * .5f, h * .7f); lineTo(w * .88f, h * .32f) }
+                left -> { moveTo(w * .68f, h * .12f); lineTo(w * .3f, h * .5f); lineTo(w * .68f, h * .88f) }
+                else -> { moveTo(w * .32f, h * .12f); lineTo(w * .7f, h * .5f); lineTo(w * .32f, h * .88f) }
+            }
+        }
+        drawPath(p, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}

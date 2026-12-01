@@ -1,0 +1,23 @@
+# Calendars
+
+A native Android calendar with expanded month, compact month, week and upcoming event views. Use the private offline calendar immediately, or connect calendars already synced through Android. The launcher icon shows the current date against a scene that changes with the month.
+
+[Download Calendars for Android 9 or later](https://github.com/ka2le/Calendars/releases/latest/download/Calendars.apk)
+
+## Month view
+
+Select a date to see its agenda. Tap an event to edit its title, date, time or location. All-day and multi-day events appear as bars across the month. The screenshot uses fictional events.
+
+<img src="docs/screenshots/month.png" alt="Expanded month and agenda in the Calendars Android app" width="320">
+
+## Seasonal launcher icons
+
+![The twelve seasonal launcher icons](docs/screenshots/seasonal-icons.jpg)
+
+## Installation and calendar access
+
+Download the APK, open it and allow installation from your browser if Android asks. The offline calendar works without calendar permissions. To show synced events, grant calendar access and select the calendars you want to display. Changes to a device calendar require an explicit confirmation in the app.
+
+## Build
+
+Open the project in Android Studio with Android SDK 36 and JDK 17 or 21. On Windows, build.ps1 runs the unit tests and builds the release APK in dist. Local builds use their own signing key.

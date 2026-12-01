@@ -1,0 +1,12 @@
+.gradle/
+.kotlin/
+.idea/
+**/build/
+local.properties
+.signing/
+dist/
+
+# Local build/emulator startup diagnostics
+/*.log
+verification/failure*
+verification/*-ui.xml
