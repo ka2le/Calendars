@@ -14,7 +14,7 @@ class AppChecks:Instrumentation(){
  private var passed=0
  private var mode=""
  override fun onCreate(arguments:Bundle?){mode=arguments?.getString("mode")?:"";super.onCreate(arguments);start()}
- override fun onStart(){try{if(mode=="page-scroll")pageScrollChecks()else if(mode=="week-timeline")weekTimelineChecks()else if(mode=="views-compact")viewCompactChecks()else if(mode=="views")viewChecks()else if(mode=="cleanup")cleanupChecks()else if(mode=="compact")compactChecks()else if(mode=="permission")permissionChecks()else checks();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","\n$passed native checks passed.\n")})}catch(e:Throwable){capture("failure");finish(Activity.RESULT_CANCELED,Bundle().apply{putString("stream",e.stackTraceToString())})}}
+ override fun onStart(){try{if(mode=="selected")selectedChecks()else if(mode=="expansion-scroll")expansionScrollChecks()else if(mode=="page-scroll")pageScrollChecks()else if(mode=="week-timeline")weekTimelineChecks()else if(mode=="views-compact")viewCompactChecks()else if(mode=="views")viewChecks()else if(mode=="cleanup")cleanupChecks()else if(mode=="compact")compactChecks()else if(mode=="permission")permissionChecks()else checks();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","\n$passed native checks passed.\n")})}catch(e:Throwable){capture("failure");finish(Activity.RESULT_CANCELED,Bundle().apply{putString("stream",e.stackTraceToString())})}}
  private fun check(label:String,value:Boolean){require(value){label};passed++;sendStatus(0,Bundle().apply{putString("stream","PASS $label\n")})}
  private fun await(label:String,f:()->Boolean){val until=SystemClock.uptimeMillis()+15000;while(SystemClock.uptimeMillis()<until){if(f())return;SystemClock.sleep(120)};error("Timed out: $label")}
  private fun find(text:String):Node?{if(android.os.Build.VERSION.SDK_INT>=33)uiAutomation.clearCache();fun walk(n:Node?):Node?{if(n==null)return null;if(n.text?.toString()==text||n.contentDescription?.toString()==text)return n;for(i in 0 until n.childCount)walk(n.getChild(i))?.let{return it};return null};return walk(uiAutomation.rootInActiveWindow)}
@@ -23,9 +23,46 @@ class AppChecks:Instrumentation(){
  private fun tap(text:String){await(text){find(text)!=null};var n=find(text);while(n!=null&&!n.isClickable)n=n.parent;require(n?.performAction(Node.ACTION_CLICK)==true){"Cannot tap $text"};waitForIdleSync();SystemClock.sleep(200)}
  private fun shell(s:String){uiAutomation.executeShellCommand(s).use{android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes()}}
  private fun input(label:String,value:String){tap(label);var n=find(label);while(n!=null&&!n.isEditable)n=n.parent;require(n?.performAction(Node.ACTION_SET_TEXT,Bundle().apply{putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value)})==true){"Cannot edit $label"};waitForIdleSync();SystemClock.sleep(250)}
+ private fun adjustWheel(label:String,value:Float){await(label){find(label)?.rangeInfo!=null};require(find(label)?.performAction(Node.AccessibilityAction.ACTION_SET_PROGRESS.id,Bundle().apply{putFloat(Node.ACTION_ARGUMENT_PROGRESS_VALUE,value)})==true){"Cannot adjust $label"};waitForIdleSync();SystemClock.sleep(250)}
  private fun scroll(){shell("input swipe 220 670 220 250 400");SystemClock.sleep(250)}
  private fun capture(name:String){SystemClock.sleep(300);uiAutomation.takeScreenshot()?.let{b->val dir=File(targetContext.filesDir,"checks").apply{mkdirs()};File(dir,"$name.png").outputStream().use{b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};b.recycle()}}
  private fun launch():MainActivity{shell("cmd statusbar collapse");return startActivitySync(Intent(targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity}
+ private fun expansionScrollChecks(){
+ val today=LocalDate.now();val prefs=targetContext.getSharedPreferences("view",0);val scrollPrefs=targetContext.getSharedPreferences("scroll",0)
+ val fixtures=(0 until 16).map{i->EventDraft(title="Reveal appointment $i",startDate=today.format(dateFormat),endDate=today.format(dateFormat),startTime="%02d:00".format(6+i),endTime="%02d:30".format(6+i))}
+ fun bounds(n:Node)=android.graphics.Rect().also{n.getBoundsInScreen(it)}
+ fun pageBounds()=bounds(find("Calendar page")!!)
+ fun doneBounds():android.graphics.Rect{var n=find("Done")!!;while(!n.isClickable&&n.parent!=null)n=n.parent;return bounds(n)}
+ fun position(view:CalendarView)=scrollPrefs.getInt("page-${view.name}-index",0) to scrollPrefs.getInt("page-${view.name}-offset",0)
+ for(view in CalendarView.entries){
+  Store(targetContext).change{Book(local=fixtures)};prefs.edit().clear().putString("day",today.toString()).putString("month",YearMonth.from(today).toString()).putString("mode",view.name).commit();scrollPrefs.edit().clear().commit()
+  val a=launch();await("${view.label} page"){find("Calendar page")!=null};SystemClock.sleep(500)
+  if(view!=CalendarView.EVENTS){
+   val before=position(view);tap(today.format(longDate)+if(view==CalendarView.WEEK) "" else ", ${fixtures.size} events");SystemClock.sleep(500)
+   check("${view.label} day selection does not reveal overflowing events",position(view)==before&&prefs.getString("expanded","")=="")
+  }
+  val page=pageBounds()
+  var candidate=fixtures.lastOrNull{e->find(e.title)?.let{n->val r=bounds(n);r.top>page.centerY()&&r.bottom<page.bottom-12}==true}
+  if(candidate==null){require(find("Calendar page")!!.performAction(Node.ACTION_SCROLL_FORWARD));waitForIdleSync();SystemClock.sleep(500);candidate=fixtures.lastOrNull{e->find(e.title)?.let{n->val r=bounds(n);r.top>page.centerY()&&r.bottom<page.bottom-12}==true}}
+  val target=requireNotNull(candidate){"No visible lower event in ${view.label}"};val before=position(view)
+  tap(target.title);await("${view.label} reveals the full editor"){val title=find(target.title);val done=find("Done");title!=null&&done!=null&&bounds(title).top>=page.top&&bounds(done).bottom<=page.bottom};SystemClock.sleep(600)
+  check("${view.label} scrolls an expanded lower event fully into view",position(view)!=before&&bounds(find(target.title)!!).top>=page.top&&bounds(find("Done")!!).bottom<=page.bottom)
+  val gap=pageBounds().bottom-doneBounds().bottom
+  check("${view.label} scrolls only far enough to reveal the bottom (gap $gap px)",gap in 0..60);capture("expansion-scroll-${view.name.lowercase()}")
+  tap("Done");SystemClock.sleep(600)
+  // The revealed row stays at the same top when collapsed, so reopening already fits.
+  require(find(target.title)!=null);val settled=position(view)
+  tap(target.title);await("already fitting editor"){find("Done")!=null};SystemClock.sleep(800)
+  check("${view.label} keeps an already fitting event in place",position(view)==settled);tap("Done")
+  if(view==CalendarView.WEEK){
+   tap("Today, "+today.format(longDate));await("week blocks"){find("Week schedule")!=null}
+   tap("Week event: ${fixtures.last().title}, ${today.format(longDate)}, 21:00")
+   await("offscreen week editor"){find("Done")!=null&&find(fixtures.last().title)!=null};SystemClock.sleep(800)
+   check("Opening an offscreen week block reveals its editor with minimal scrolling",pageBounds().bottom-doneBounds().bottom in 0..60&&bounds(find(fixtures.last().title)!!).top>=pageBounds().top);capture("expansion-scroll-week-block")
+  }
+  runOnMainSync{a.finish()};waitForIdleSync()
+ }
+ }
  private fun pageScrollChecks(){
  val today=LocalDate.now();val prefs=targetContext.getSharedPreferences("view",0);val scrollPrefs=targetContext.getSharedPreferences("scroll",0)
  val fixtures=(0 until 22).map{index->EventDraft(title="Busy day appointment ${index.toString().padStart(2,'0')}",startDate=today.format(dateFormat),startTime="%02d:%02d".format(6+index/2,if(index%2==0)0 else 30),endTime="%02d:%02d".format(7+index/2,if(index%2==0)0 else 30))}
@@ -137,11 +174,95 @@ class AppChecks:Instrumentation(){
  runOnMainSync{b.device.refresh(YearMonth.from(today))};await("retained provider range"){!b.device.reading};check("Foreground and write refresh retain the upcoming range",b.device.events.any{it.title==later.title})
  }finally{targetContext.contentResolver.delete(ContentUris.withAppendedId(calUri,calendar),null,null)}
  }
+ private fun selectedChecks(){
+ val today=LocalDate.now();val month=YearMonth.from(today);val date=today.format(dateFormat)
+ val original=EventDraft(title="Museum visit",startDate=date,endDate=date,startTime="09:17",endTime="10:23",location="East entrance",notes="Bring pass")
+ Store(targetContext).change{Book(local=listOf(original))}
+ targetContext.getSharedPreferences("view",0).edit().clear().putString("day",today.toString()).putString("month",month.toString()).putString("mode","MONTH_COMPACT").commit()
+ targetContext.getSharedPreferences("scroll",0).edit().clear().commit();targetContext.getSharedPreferences("provider-writes",0).edit().clear().commit()
+ val a=launch();await("fixture event"){find("Museum visit")!=null};tap("Museum visit");await("inline editor"){find("Start time")!=null}
+ tap("Start time");await("adjustable wheels"){find("Hour")?.rangeInfo!=null&&find("Minute")?.rangeInfo!=null}
+ check("Whole minute wheel announces the retained odd minute",find("Minute")?.stateDescription?.toString()=="17")
+ fun adjust(label:String,value:Float){val node=find(label)?:error("No $label wheel");require(node.performAction(Node.AccessibilityAction.ACTION_SET_PROGRESS.id,Bundle().apply{putFloat(Node.ACTION_ARGUMENT_PROGRESS_VALUE,value)}))}
+ adjust("Hour",10f);await("adjusted start"){a.store.book.local.first().startTime=="10:17"}
+ check("Accessible adjustment shifts the entire span",a.store.book.local.first().endTime=="11:23")
+ // The odd-minute choice is between 15 and 20 in the actual 5-minute-plus-original list.
+ adjust("Minute",5f);await("actual minute choice"){a.store.book.local.first().startTime=="10:20"}
+ check("Wheel progress uses permitted value indices",find("Minute")?.stateDescription?.toString()=="20")
+ tap("Start time");repeat(2){scroll()};tap("Undo edit")
+ await("time undo"){a.store.book.local.first().startTime!="10:20"}
+ if(a.store.book.local.first().startTime!="09:17")tap("Undo edit")
+ await("grouped time undo"){a.store.book.local.first().startTime=="09:17"}
+ check("Event-local Undo restores both endpoints",a.store.book.local.first().endTime=="10:23")
+ tap("Event options");tap("Copy event");await("independent copy"){a.store.book.local.size==2}
+ check("Copy retains content with a new identity",a.store.book.local.last().let{it.id!=original.id&&it.copy(id=original.id)==original})
+ var copyTitle=findAll("Museum visit").lastOrNull();while(copyTitle!=null&&!copyTitle.isEditable)copyTitle=copyTitle.parent
+ require(copyTitle?.performAction(Node.ACTION_SET_TEXT,Bundle().apply{putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"Museum copy")})==true){"Cannot edit copy title"}
+ waitForIdleSync();shell("input keyevent 4");await("copy title"){a.store.book.local.last().title=="Museum copy"}
+ check("Editing the copy leaves the original intact",a.store.book.local.first()==original);capture("selected-copy-editor")
+ repeat(2){scroll()};tap("Done");tap("Calendar view");tap("Search events");await("search field"){find("Search events")!=null}
+ input("Search events","pass");await("notes matches"){find("Museum visit")!=null&&find("Museum copy")!=null}
+ check("Search uses existing rows for matching notes",true);capture("selected-search-keyboard")
+ input("pass","unmatchedword");await("no matching results"){find("No matches in this date range and selected calendars")!=null}
+ check("Empty search states its bounded context",true);shell("input keyevent 4");tap("Close search")
+ await("restored view"){find("Next month")!=null};check("Closing search restores calendar browsing",true)
+ // Isolated LOCAL provider only. A newer edit is installed before the async insert can return.
+ val account="calendars-app-checks";val calUri=C.Calendars.CONTENT_URI.buildUpon().appendQueryParameter(C.CALLER_IS_SYNCADAPTER,"true").appendQueryParameter(C.Calendars.ACCOUNT_NAME,account).appendQueryParameter(C.Calendars.ACCOUNT_TYPE,"LOCAL").build()
+ val values=ContentValues().apply{put(C.Calendars.ACCOUNT_NAME,account);put(C.Calendars.ACCOUNT_TYPE,"LOCAL");put(C.Calendars.NAME,"selected-checks");put(C.Calendars.CALENDAR_DISPLAY_NAME,"Isolated checks");put(C.Calendars.CALENDAR_COLOR,0xFFAAC8FF.toInt());put(C.Calendars.CALENDAR_ACCESS_LEVEL,C.Calendars.CAL_ACCESS_OWNER);put(C.Calendars.OWNER_ACCOUNT,account);put(C.Calendars.SYNC_EVENTS,1);put(C.Calendars.VISIBLE,1);put(C.Calendars.CALENDAR_TIME_ZONE,"UTC")}
+ val calendar=ContentUris.parseId(targetContext.contentResolver.insert(calUri,values)!!);val source=calendar.toString()
+ try{
+ runOnMainSync{a.device.refresh(month)};await("source read"){!a.device.reading&&a.device.sources.any{it.id==source}}
+ check("Successful read records covering dates",a.device.covers(today))
+ val submitted=original.copy(id=uid(),source=source,title="Submitted version",zone=ZoneId.systemDefault().id)
+ var receipt:EventDraft?=null
+ runOnMainSync{
+  a.store.edit(submitted)
+  a.device.write(submitted,month=month){saved->a.store.change{it.acceptWritten(submitted,saved)};receipt=saved}
+  a.store.edit(submitted.copy(title="Newer version",notes="Typed while pending"))
+ }
+ await("pending insert receipt"){receipt!=null&&!a.device.writing}
+ val newer=a.store.book.drafts.single()
+ check("Pending insert preserves new edits and UI identity",newer.title=="Newer version"&&newer.id==submitted.id&&newer.providerId==receipt!!.providerId)
+ var updated=false
+ runOnMainSync{a.device.write(newer,month=month){saved->a.store.change{it.acceptWritten(newer,saved)};updated=true}}
+ await("update rather than duplicate"){updated&&!a.device.reading}
+ targetContext.contentResolver.query(C.Events.CONTENT_URI,arrayOf(C.Events._ID),C.Events.CALENDAR_ID+" = ?",arrayOf(source),null)!!.use{check("Second save updates the inserted event",it.count==1)}
+ // Simulate process interruption after a committed provider write, using its durable journal.
+ val saved=receipt!!;val journal=targetContext.getSharedPreferences("provider-writes",0)
+ journal.edit().putString(newer.id,org.json.JSONObject().put("event",Codec.event(newer)).put("delete",false).toString()).commit()
+ var recovered:DeviceCalendars?=null;var reconciled=false
+ runOnMainSync{recovered=DeviceCalendars(targetContext);recovered!!.reconcile(newer.id,month){reconciled=true}}
+ await("reconciled accepted update"){reconciled&&!recovered!!.writing}
+ check("Interrupted write is reconciled by reading its event",recovered!!.writeProblems.isEmpty());runOnMainSync{recovered!!.close()}
+ val unsaved=newer.copy(title="Not saved")
+ journal.edit().putString(unsaved.id,org.json.JSONObject().put("event",Codec.event(unsaved)).put("delete",false).toString()).commit()
+ runOnMainSync{recovered=DeviceCalendars(targetContext);recovered!!.reconcile(unsaved.id,month){error("Must not report this draft as saved")}}
+ await("different provider content"){!recovered!!.writing&&recovered!!.writeProblems[unsaved.id]?.uncertain==false}
+ check("Successful refresh does not erase unsaved write failure",recovered!!.writeProblems[unsaved.id]!=null)
+ runOnMainSync{recovered!!.close()}
+ val unknown=submitted.copy(id=uid(),title="Unknown insertion")
+ journal.edit().putString(unknown.id,org.json.JSONObject().put("event",Codec.event(unknown)).put("delete",false).toString()).commit()
+ runOnMainSync{recovered=DeviceCalendars(targetContext);recovered!!.reconcile(unknown.id,month){error("Must not invent an insertion receipt")}}
+ await("unknown insert remains blocked"){!recovered!!.writing}
+ check("Unconfirmed insert cannot be retried as another Add",recovered!!.writeProblems[unknown.id]?.uncertain==true)
+ runOnMainSync{recovered!!.close()};journal.edit().clear().commit()
+ // A failed preflight write belongs to its event and survives a successful covering refresh.
+ val missing=newer.copy(id=uid(),source="999999999",title="Unavailable source")
+ runOnMainSync{a.device.write(missing,month=month){error("Unavailable source must not write")}}
+ await("event-owned write failure"){a.device.writeProblems[missing.id]!=null&&!a.device.writing}
+ runOnMainSync{a.device.refresh(month)};await("refresh after failed write"){!a.device.reading}
+ check("Read success cannot claim a failed edit was saved",a.device.error==null&&a.device.writeProblems[missing.id]!=null)
+ var unread=false
+ runOnMainSync{a.device.refresh(month.plusYears(2));unread=!a.device.covers(today.plusYears(2))}
+ check("Unread dates are not treated as successfully empty",unread)
+ }finally{targetContext.contentResolver.delete(ContentUris.withAppendedId(calUri,calendar),null,null);targetContext.getSharedPreferences("provider-writes",0).edit().clear().commit()}
+ runOnMainSync{a.finish()}
+ }
  private fun checks(){
  val day=LocalDate.of(2026,11,29);Store(targetContext).change{Book()};targetContext.getSharedPreferences("view",0).edit().clear().putString("day",day.toString()).putString("month","2026-11").commit();targetContext.getSharedPreferences("scroll",0).edit().clear().commit()
  val activity=launch();await("month"){find("November 2026")!=null};check("Month has Monday-first geometry and ISO week labels",find("Wk")!=null&&find("Monday 26 October 2026")!=null);capture("01-month")
  tap("Next month");check("Month navigation changes the rendered month",find("December 2026")!=null);tap("Previous month");tap("+ Event");input("Event title","Local lunch");shell("input keyevent 4");await("local draft"){activity.store.book.local.any{it.title=="Local lunch"}};check("Creation inherits selected date",activity.store.book.local.last().startDate=="29.11.2026");capture("02-local-editor")
- tap("Start time");tapLast("Hour 10");await("start wheel"){Store(targetContext).book.local.last().startTime=="10:00"};check("Start wheel keeps the event's length",Store(targetContext).book.local.last().endTime=="11:00")
+ tap("Start time");adjustWheel("Hour",10f);await("start wheel"){Store(targetContext).book.local.last().startTime=="10:00"};check("Start wheel keeps the event's length",Store(targetContext).book.local.last().endTime=="11:00")
  tap("End time");tap("1 h 30");await("length preset"){Store(targetContext).book.local.last().endTime=="11:30"};check("Length presets set the end",Store(targetContext).book.local.last().problem()==null);capture("03-time-picker")
  tap("Start date");capture("03-date-picker");tapLast("Tuesday 1 December 2026");check("Picked start date carries the end date along",Store(targetContext).book.local.last().let{it.startDate=="01.12.2026"&&it.endDate=="01.12.2026"})
  tap("Start date");tapLast("Previous month");tapLast("Sunday 29 November 2026");check("Date picker returns to the selected day",Store(targetContext).book.local.last().startDate=="29.11.2026");scroll();capture("03-local-fields")
@@ -182,6 +303,6 @@ class AppChecks:Instrumentation(){
  tap("+ Event");input("Event title","Second cleanup appointment");shell("input keyevent 4");check("Consecutive creation keeps selected day and destination",a.store.book.local.size==2&&a.store.book.local.last().let{it.startDate=="29.11.2026"&&it.source=="local"})
  repeat(3){scroll()};tap("Event options");tap("Delete event");await("local deletion"){a.store.book.local.size==1};tap("Undo");check("Contextual deletion retains local Undo",a.store.book.local.size==2);capture("cleanup-repeated-events")
  }
- private fun compactChecks(){val e=EventDraft(title="Visit the contemporary art museum",startDate="29.11.2026",endDate="30.11.2026",location="Main entrance",notes="Bring the museum pass.");Store(targetContext).change{Book(local=listOf(e))};targetContext.getSharedPreferences("view",0).edit().clear().putString("day","2026-11-29").putString("month","2026-11").putString("expanded",e.id).commit();targetContext.getSharedPreferences("scroll",0).edit().clear().putInt("agenda-index",2).commit();val a=launch();await("compact start time"){find("Start time")!=null};tap("Start time");tapLast("Hour 10");await("compact wheel"){Store(targetContext).book.local.first().startTime=="10:00"};capture("compact-time-picker");check("Compact time keeps the multi-day length",a.store.book.local.first().let{it.endDate=="30.11.2026"&&it.endTime=="11:00"&&it.problem()==null});tap("End date");capture("compact-dates")}
+ private fun compactChecks(){val e=EventDraft(title="Visit the contemporary art museum",startDate="29.11.2026",endDate="30.11.2026",location="Main entrance",notes="Bring the museum pass.");Store(targetContext).change{Book(local=listOf(e))};targetContext.getSharedPreferences("view",0).edit().clear().putString("day","2026-11-29").putString("month","2026-11").putString("expanded",e.id).commit();targetContext.getSharedPreferences("scroll",0).edit().clear().putInt("agenda-index",2).commit();val a=launch();await("compact start time"){find("Start time")!=null};tap("Start time");adjustWheel("Hour",10f);await("compact wheel"){Store(targetContext).book.local.first().startTime=="10:00"};capture("compact-time-picker");check("Compact time keeps the multi-day length",a.store.book.local.first().let{it.endDate=="30.11.2026"&&it.endTime=="11:00"&&it.problem()==null});tap("End date");capture("compact-dates")}
  private fun permissionChecks(){Store(targetContext).change{Book(local=listOf(EventDraft(title="Offline appointment",startDate="29.11.2026",endDate="29.11.2026")))};targetContext.getSharedPreferences("view",0).edit().clear().putString("day","2026-11-29").putString("month","2026-11").commit();targetContext.getSharedPreferences("scroll",0).edit().clear().commit();val a=launch();tap("Calendars");await("permission recovery"){find("Calendar permission settings")!=null};check("Denied calendar permission preserves local events and exposes recovery",!a.device.permission&&a.store.book.local.first().title=="Offline appointment");capture("permission-sources")}
 }

@@ -21,3 +21,9 @@ Download the APK, open it and allow installation from your browser if Android as
 ## Build
 
 Open the project in Android Studio with Android SDK 36 and JDK 17 or 21. On Windows, build.ps1 runs the unit tests and builds the release APK in dist. Local builds use their own signing key.
+
+## Latest update — 3 December 2026
+
+Pending-save draft preservation, event-local write failures and Undo, explicit unread-date state, bounded search, accessible time wheels and local event copying.
+
+[Download the latest APK](https://github.com/ka2le/Calendars/releases/latest/download/Calendars.apk) · [Changes and verification](docs/RELEASE-2026-12-03.md)

@@ -34,6 +34,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextField
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -54,6 +55,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -114,6 +117,10 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
     var focusNew by remember { mutableStateOf(false) }
     var reveal by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val history = remember { EditHistory() }
+    var historyVersion by remember { mutableIntStateOf(0) }
     val day = LocalDate.parse(dayText); val month = YearMonth.parse(monthText); val book = store.book
     val today = activity.today
     val eventView = view == CalendarView.EVENTS
@@ -122,8 +129,8 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
     val queryMonth = if (eventView) YearMonth.from(today) else month
     val sourceList = listOf(localSource) + device.sources
     val colors = sourceList.associate { it.id to sourceColor(it) }
-    val headerCount = if (eventView) 1 else 2
-    val list = savedList("page-${view.name}", if (eventView) "upcoming" else "agenda", headerCount)
+    val headerCount = if (searching || eventView) 1 else 2
+    val list = savedList(if (searching) "search-${view.name}" else "page-${view.name}", if (eventView) "upcoming" else "agenda", headerCount)
     val scope = rememberCoroutineScope(); val snack = remember { SnackbarHostState() }
     val typing = WindowInsets.isImeVisible
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { activity.watch(); device.refresh(queryMonth) }
@@ -135,21 +142,41 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
     fun goToday() { dayText = today.toString(); monthText = YearMonth.from(today).toString(); expanded = ""; scope.launch { list.animateScrollToItem(0) } }
     SideEffect { activity.month = queryMonth; prefs.edit().putString("day", dayText).putString("month", monthText).putString("expanded", expanded).putString("mode", viewName).putString("upcoming-through", through.toString()).apply() }
     LaunchedEffect(queryMonth, eventView, through) { device.refresh(queryMonth, if (eventView) through else null) }
-    BackHandler(expanded.isNotEmpty() || sourcesOpen) { if (sourcesOpen) sourcesOpen = false else expanded = "" }
+    BackHandler(expanded.isNotEmpty() || sourcesOpen || searching) { if (sourcesOpen) sourcesOpen = false else if (expanded.isNotEmpty()) expanded = "" else searching = false }
     val originals = device.events.associateBy { it.id }
-    val events = (book.local + device.events.map { e -> book.drafts.firstOrNull { it.id == e.id } ?: e } + book.drafts.filter { it.id !in originals }).distinctBy { it.id }
+    val events = (book.local + device.events.map { e -> book.drafts.firstOrNull { it.id == e.id || (!e.recurring && it.providerId != null && it.providerId == e.providerId) } ?: device.writeProblems.values.firstOrNull { it.event.id == e.id || (!e.recurring && it.event.providerId == e.providerId) }?.event ?: e } + book.drafts + device.writeProblems.values.map { it.event }.filter { failed -> failed.providerId == null || device.events.none { it.providerId == failed.providerId } }).distinctBy { it.id }
     val visible = events.filter { it.source in book.selected || it.id == expanded }
-    val hasDeviceCalendars = device.permission && device.sources.any { it.id in book.selected }
-    val lines = if (eventView) upcomingLines(visible, today, if (hasDeviceCalendars) through else LocalDate.MAX, expanded)
+    val hasDeviceCalendars = book.selected.any { it != "local" }
+    val searchRange = if (eventView) Days(today, through) else Days(gridStart(month), gridStart(month).plusDays(41))
+    val coveringRead = device.covers(if (searching) searchRange.first else if (eventView) today else day,
+        if (searching) searchRange.last else if (eventView) through else day)
+    val deviceStatus = when {
+        !hasDeviceCalendars || coveringRead -> null
+        !device.permission -> "Device dates not read: allow calendar access. Local events remain available."
+        device.reading -> "Loading device dates… Local events remain available."
+        else -> "Device dates not read. Retry reading calendars. Local events remain available."
+    }
+    val lines = if (searching) upcomingLines(visible.filter { it.matches(query) && it.dayRange()?.let { days -> days.first <= searchRange.last && days.last >= searchRange.first } == true || it.id == expanded }, searchRange.first, searchRange.last, expanded)
+        else if (eventView) upcomingLines(visible, today, if (hasDeviceCalendars) through else LocalDate.MAX, expanded)
         else visible.filter { it.onDay(day) || it.id == expanded }.sortedWith(agendaOrder).map { AgendaLine.Event(it, day) }
-    LaunchedEffect(reveal, lines.map { it.key }, view) { reveal?.let { id -> val index = lines.indexOfFirst { it.key == id }; if (index >= 0) { list.animateScrollToItem(index + headerCount); reveal = null } } }
+    LaunchedEffect(reveal, expanded, lines.map { it.key }, view) {
+        reveal?.takeIf { it == expanded }?.let { id ->
+            val index = lines.indexOfFirst { it.key == id }
+            // An offscreen row must be composed before it can reveal its full expanded bounds.
+            // Visible rows keep their position; EventRow scrolls only as far as necessary.
+            if (index >= 0 && list.layoutInfo.visibleItemsInfo.none { it.key == id }) {
+                val edge = (list.layoutInfo.viewportEndOffset - 1).coerceAtLeast(0)
+                list.scrollToItem(index + headerCount, -edge)
+            }
+        }
+    }
     // Load another window on reaching the end. An empty window offers a local continuation instead
     // of repeatedly querying an unbounded recurrence series while the user is standing still.
     var autoLoadedThrough by rememberSaveable { mutableStateOf("") }
     val lastEventDate = lines.filterIsInstance<AgendaLine.Event>().maxOfOrNull { it.day }
     val nearEnd by remember(list) { derivedStateOf { list.layoutInfo.visibleItemsInfo.any { it.key == "later" } } }
-    LaunchedEffect(eventView, nearEnd, device.reading, through, lastEventDate) {
-        if (eventView && nearEnd && !device.reading && device.error == null && device.permission &&
+    LaunchedEffect(eventView, searching, nearEnd, device.reading, through, lastEventDate) {
+        if (!searching && eventView && nearEnd && !device.reading && device.error == null && device.permission &&
             device.sources.any { it.id in book.selected } && lastEventDate != null &&
             lastEventDate > through.minusMonths(3) && autoLoadedThrough != through.toString()) {
             autoLoadedThrough = through.toString(); throughText = through.plusMonths(3).toString()
@@ -160,7 +187,7 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             TopBar(sourcesOpen, sourceList.filter { it.id in book.selected }.map { sourceColor(it) }, !sourcesOpen &&
                 (list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 || (!eventView && (day != today || month != YearMonth.from(today)))), today,
-                view = view, selectView = { next ->
+                search = { searching = !searching }, searching = searching, view = view, selectView = { next ->
                     viewName = next.name
                     if (next == CalendarView.WEEK && YearMonth.from(day) != month) dayText = month.atDay(1).toString()
                 }, toggle = { sourcesOpen = !sourcesOpen }, goToday = ::goToday)
@@ -179,7 +206,7 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                 val weekHeight = if (typing) 118.dp else (maxHeight - 64.dp - 160.dp * LocalDensity.current.fontScale).coerceAtLeast(160.dp)
                 LazyColumn(Modifier.fillMaxSize().semantics { contentDescription = "Calendar page" }, state = list,
                     contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!eventView) item(key = "calendar", contentType = "calendar") {
+                    if (!eventView && !searching) item(key = "calendar", contentType = "calendar") {
                         MonthCard(month, day, today, events.filter { it.source in book.selected }, colors,
                             lanes = if (view == CalendarView.MONTH_COMPACT) 0 else if (oneWeek || view == CalendarView.WEEK) 4 else fit,
                             weekOnly = oneWeek || view == CalendarView.WEEK, weekView = view == CalendarView.WEEK,
@@ -192,28 +219,54 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                         }
                     }
                     item(key = "agenda-header", contentType = "header") {
-                        if (eventView) UpcomingHeader { add(today) } else DayHeader(day, today) { add() }
+                        if (searching) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                                val searchFocus = remember { FocusRequester() }
+                                LaunchedEffect(Unit) { searchFocus.requestFocus() }
+                                TextField(query, { query = it }, Modifier.fillMaxWidth().focusRequester(searchFocus), singleLine = true,
+                                    placeholder = { Text("Title, location or notes") }, label = { Text("Search events") })
+                                Text(searchRange.first.format(longDate) + " – " + searchRange.last.format(longDate) + " · " +
+                                    book.selected.joinToString { id -> sourceList.firstOrNull { it.id == id }?.name ?: "Unavailable calendar ($id)" },
+                                    Modifier.padding(top = 6.dp), style = Small, color = Quiet)
+                                if (hasDeviceCalendars) Text(if (coveringRead) "Device coverage read successfully." else "Device coverage incomplete; results include only previously read events and drafts.", style = Small, color = Quiet)
+                            }
+                        } else if (eventView) UpcomingHeader { add(today) } else DayHeader(day, today) { add() }
+                        deviceStatus?.let { status ->
+                            Column(Modifier.padding(horizontal = 20.dp)) {
+                                Text(status, style = Small, color = Quiet)
+                                TextButton(onClick = { if (!device.permission) request() else device.refresh(queryMonth) }, enabled = !device.reading) {
+                                    Text(if (!device.permission) "Allow calendar access" else "Retry reading calendars")
+                                }
+                            }
+                        }
                     }
                     if (lines.isEmpty()) item(key = "empty") {
-                        Text(if (book.selected.isEmpty()) "Choose calendars to show." else if (eventView) "No upcoming events" else "No events", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = Body, color = Quiet)
+                        Text(if (book.selected.isEmpty()) "Choose calendars to show." else if (searching) "No matches in this date range and selected calendars" else if (deviceStatus != null) "No local or previously read events here" else if (eventView) "No upcoming events in the searched dates" else "No events", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = Body, color = Quiet)
                     }
                     items(lines, key = { it.key }, contentType = { if (it is AgendaLine.Date) "date" else "event" }) { line ->
                         if (line is AgendaLine.Date) UpcomingDate(line.day, today)
                         else if (line is AgendaLine.Event) {
                             val e = line.event
                             val source = sourceList.firstOrNull { it.id == e.source }; val pending = book.drafts.any { it.id == e.id }
-                            EventRow(e, source, expanded == e.id, focusNew && expanded == e.id, { focusNew = false }, { expanded = if (expanded == e.id) "" else e.id }, sourceList, today,
+                            EventRow(e, source, expanded == e.id, focusNew && expanded == e.id, { focusNew = false }, {
+                                expanded = if (expanded == e.id) "" else e.id
+                                reveal = e.id.takeIf { expanded == it }
+                            }, sourceList, today,
                                 modifier = Modifier.animateItem(),
-                                edit = { next -> store.edit(next) },
+                                edit = { next -> history.record(e, next, android.os.SystemClock.uptimeMillis()); historyVersion++; store.edit(next) },
                                 changeSource = { s -> store.change { it.copy(destination = s) }; store.edit(e.copy(source = s)) },
                                 remove = {
                                     if (e.source == "local" || e.providerId == null) removeLocal(e)
-                                    else device.write(e, true, queryMonth) { store.change { it.copy(drafts = it.drafts.filterNot { d -> d.id == e.id }) }; expanded = ""; notice = "Event deleted in Android Calendar Provider. Account sync is managed by Android." }
+                                    else device.write(e, true, queryMonth) { saved -> store.change { it.acceptWritten(e, saved, true) }; if (expanded == e.id) expanded = ""; notice = "Event deleted in Android Calendar Provider. Account sync is managed by Android." }
                                 },
-                                pending = pending, busy = device.writing,
+                                pending = pending, busy = device.writing || device.writeProblems[e.id]?.uncertain == true,
                                 apply = {
-                                    if (!device.canWrite()) request()
-                                    else device.write(e, month = queryMonth) { store.change { it.copy(drafts = it.drafts.filterNot { d -> d.id == e.id }) }; expanded = ""; notice = "Saved to Android Calendar Provider. Account sync is managed by Android." }
+                                    if (!device.canWrite()) { device.permissionProblem(e); request() }
+                                    else device.write(e, month = queryMonth) { saved ->
+                                        store.change { it.acceptWritten(e, saved) }
+                                        if (expanded == e.id) expanded = store.book.drafts.firstOrNull { it.providerId == saved.providerId }?.id ?: ""
+                                        notice = "Submitted version saved to Android Calendar Provider. Any newer edits remain unsent. Account sync is managed by Android."
+                                    }
                                 },
                                 discard = { val original = originals[e.id]; store.change { it.copy(drafts = it.drafts.filterNot { d -> d.id == e.id }) }; if (original == null) expanded = "" },
                                 systemEdit = {
@@ -222,12 +275,26 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                                             .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, e.instanceBegin ?: 0).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, e.bounds().second))
                                     } catch (ex: Exception) { notice = "No system calendar editor is available. Install or enable a calendar app to edit recurring events." }
                                 },
-                                addAnother = { add(line.day) })
+                                addAnother = { add(line.day) }, reveal = reveal == e.id, revealed = { if (reveal == e.id) reveal = null },
+                                undoEdit = if (e.source == "local" && historyVersion >= 0 && history.canUndo(e.id)) ({ history.undo(e.id)?.let(store::edit); historyVersion++ }) else null,
+                                copyEvent = if (e.source == "local" && e.providerId == null && !e.recurring) ({
+                                    val copy = e.localCopy(); store.edit(copy); expanded = copy.id; focusNew = true; reveal = copy.id
+                                }) else null,
+                                writeProblem = device.writeProblems[e.id], recoverWrite = {
+                                    val problem = device.writeProblems[e.id]
+                                    if (!device.canRead() || (problem?.uncertain != true && !device.canWrite()))
+                                        activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}")))
+                                    else if (problem?.uncertain == true) device.reconcile(e.id, queryMonth) { saved ->
+                                        store.change { it.acceptWritten(problem.event, saved, problem.delete) }
+                                        if (expanded == e.id) expanded = store.book.drafts.firstOrNull { it.providerId == saved.providerId }?.id ?: ""
+                                        notice = "Checked Android Calendar Provider: the submitted change is present. Newer edits remain unsent."
+                                    } else { sourcesOpen = true; device.refresh(queryMonth) }
+                                }, writeRecoveryLabel = if (!device.canRead() || (device.writeProblems[e.id]?.uncertain != true && !device.canWrite())) "Calendar permission settings" else null)
                         }
                     }
-                    if (eventView && device.permission && device.sources.any { it.id in book.selected } && book.selected.isNotEmpty()) item(key = "later") {
+                    if (!searching && eventView && device.permission && device.sources.any { it.id in book.selected } && book.selected.isNotEmpty()) item(key = "later") {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Device events through " + through.format(longDate), style = Small, color = Quiet)
+                            Text(if (device.covers(today, through)) "Device events through " + through.format(longDate) else "Requested device dates through " + through.format(longDate), style = Small, color = Quiet)
                             TextButton(enabled = !device.reading, onClick = { throughText = through.plusMonths(3).toString() }) {
                                 Text(if (device.reading) "Loading…" else "Show later events")
                             }
@@ -244,7 +311,7 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
 // ---- Top bar ------------------------------------------------------------------------------------------------
 
 @Composable fun TopBar(open: Boolean, colors: List<Color>, showToday: Boolean, today: LocalDate, view: CalendarView,
-                      selectView: (CalendarView) -> Unit, toggle: () -> Unit, goToday: () -> Unit) {
+                      selectView: (CalendarView) -> Unit, toggle: () -> Unit, goToday: () -> Unit, search: () -> Unit, searching: Boolean) {
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.clip(CircleShape).background(Mist).clickable(onClick = toggle).heightIn(min = 44.dp).padding(start = 12.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -253,13 +320,16 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
         }
         Spacer(Modifier.weight(1f))
         AnimatedVisibility(showToday, enter = fadeIn() + scaleIn(initialScale = .8f), exit = fadeOut() + scaleOut(targetScale = .8f)) { TodayTile(today, goToday) }
-        if (!open) ViewDropdown(view, selectView)
+        if (!open) {
+            if (searching) TextButton(onClick = search, modifier = Modifier.semantics { contentDescription = "Close search" }) { Text("Close", color = Ink) }
+            else ViewDropdown(view, selectView, search)
+        }
     }
 }
 
 /** Uses the same anchored menu and dismissal contract as the event's calendar destination. */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun ViewDropdown(view: CalendarView, select: (CalendarView) -> Unit) {
+@Composable private fun ViewDropdown(view: CalendarView, select: (CalendarView) -> Unit, search: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
@@ -276,6 +346,7 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                     modifier = Modifier.background(if (view == option) tint(Sky, .12f) else Color.Transparent).semantics { selected = view == option },
                     onClick = { open = false; select(option) })
             }
+            DropdownMenuItem(text = { Text("Search events", style = Body, color = Ink) }, onClick = { open = false; search() })
         }
     }
 }

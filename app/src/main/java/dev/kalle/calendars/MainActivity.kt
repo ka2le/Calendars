@@ -32,7 +32,13 @@ class MainActivity : ComponentActivity() {
         LauncherIcon.schedule(applicationContext)
         setContent { CalendarTheme { CalendarApp(this, store, device) } }
     }
-    override fun onResume() { super.onResume(); today = LocalDate.now(); if (::device.isInitialized) { watch(); device.refresh(month) } }
+    override fun onResume() {
+        super.onResume(); today = LocalDate.now()
+        // Opening the app repairs schedules after force-stop and refreshes any already-hosted widgets.
+        LauncherIcon.schedule(applicationContext)
+        DateWidgetProvider.updateAll(applicationContext)
+        if (::device.isInitialized) { watch(); device.refresh(month) }
+    }
     /** The launcher icon changes once the app is in the background, never under the user's hand. */
     override fun onStop() { super.onStop(); LauncherIcon.sync(applicationContext) }
     override fun onDestroy() { if (observerRegistered) contentResolver.unregisterContentObserver(observer); device.close(); super.onDestroy() }

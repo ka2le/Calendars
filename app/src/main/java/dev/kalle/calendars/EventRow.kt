@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,8 +49,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -78,15 +87,39 @@ import kotlin.math.abs
  */
 @Composable fun EventRow(e: EventDraft, source: Source?, expanded: Boolean, focusNew: Boolean, focused: () -> Unit, expand: () -> Unit, sources: List<Source>, today: LocalDate,
                          modifier: Modifier = Modifier, edit: (EventDraft) -> Unit, changeSource: (String) -> Unit, remove: () -> Unit, pending: Boolean, busy: Boolean,
-                         apply: () -> Unit, discard: () -> Unit, systemEdit: () -> Unit, addAnother: () -> Unit) {
+                         apply: () -> Unit, discard: () -> Unit, systemEdit: () -> Unit, addAnother: () -> Unit,
+                         reveal: Boolean, revealed: () -> Unit, undoEdit: (() -> Unit)? = null, copyEvent: (() -> Unit)? = null,
+                         writeProblem: DeviceCalendars.WriteProblem? = null, recoverWrite: () -> Unit = {}, writeRecoveryLabel: String? = null) {
     val color = sourceColor(source); val writable = source?.writable == true
-    Row(modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+    val requester = remember { BringIntoViewRequester() }
+    var animatedHeight by remember(expanded) { mutableIntStateOf(0) }
+    var contentHeight by remember(expanded) { mutableIntStateOf(0) }
+    // Measure both sides of the size animation: revealing the collapsed/intermediate bounds can
+    // leave the editor's last controls below the page. Only an explicit opening requests a reveal.
+    LaunchedEffect(reveal, expanded, animatedHeight, contentHeight) {
+        if (reveal && expanded && contentHeight > 0 && animatedHeight == contentHeight) {
+            requester.bringIntoView()
+            revealed()
+        }
+    }
+    Row(modifier.fillMaxWidth().bringIntoViewRequester(requester).padding(horizontal = 12.dp)) {
         if (!expanded) TimeColumn(e)
-        Surface(Modifier.weight(1f).animateContentSize(), shape = CardShape, color = tint(color, if (expanded) .11f else .15f)) {
+        Surface(Modifier.weight(1f).onSizeChanged { animatedHeight = it.height }.animateContentSize()
+            .onSizeChanged { contentHeight = it.height }, shape = CardShape, color = tint(color, if (expanded) .11f else .15f)) {
+            Column {
             when {
                 !expanded -> Summary(e, source, color, pending, writable, today, expand)
                 !writable || e.recurring -> Details(e, source, color, writable, today, expand, systemEdit)
-                else -> Editor(e, source, sources, color, pending, busy, today, focusNew, focused, expand, edit, changeSource, remove, apply, discard, addAnother)
+                else -> Editor(e, source, sources, color, pending, busy, today, focusNew, focused, expand, edit, changeSource, remove, apply, discard, addAnother, undoEdit, copyEvent, writeProblem?.uncertain == true)
+            }
+            writeProblem?.let { problem ->
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text(problem.detail, style = Small, color = Berry)
+                    TextButton(onClick = recoverWrite, enabled = !busy) {
+                        Text(writeRecoveryLabel ?: if (problem.uncertain) "Check write outcome" else "Check calendar access", color = Ink)
+                    }
+                }
+            }
             }
         }
     }
@@ -149,8 +182,9 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun Editor(e: EventDraft, source: Source?, sources: List<Source>, color: Color, pending: Boolean, busy: Boolean, today: LocalDate, focusNew: Boolean, focused: () -> Unit,
-                               collapse: () -> Unit, edit: (EventDraft) -> Unit, changeSource: (String) -> Unit, remove: () -> Unit, apply: () -> Unit, discard: () -> Unit, addAnother: () -> Unit) {
+                               collapse: () -> Unit, edit: (EventDraft) -> Unit, changeSource: (String) -> Unit, remove: () -> Unit, apply: () -> Unit, discard: () -> Unit, addAnother: () -> Unit, undoEdit: (() -> Unit)?, copyEvent: (() -> Unit)?, blockedWrite: Boolean) {
     val title = remember { FocusRequester() }; val focus = LocalFocusManager.current
     LaunchedEffect(focusNew) { if (focusNew) { title.requestFocus(); focused() } }
     var locationOpen by remember { mutableStateOf(false) }; var notesOpen by remember { mutableStateOf(false) }; var zoneOpen by remember { mutableStateOf(false) }
@@ -159,11 +193,11 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
     Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
-                if (e.providerId == null) DestinationPill(source, sources, color, changeSource)
+                if (e.providerId == null && !busy && !blockedWrite) DestinationPill(source, sources, color, changeSource)
                 else SourceTag(source, color, if (pending) "unsent changes" else null)
             }
-            MoreMenu(if (local) "Delete event" else if (e.providerId == null) "Delete draft" else "Delete from ${source?.name}", busy,
-                if (!e.allDay && !showZone) ({ zoneOpen = true }) else null, remove)
+            MoreMenu(if (local) "Delete event" else if (e.providerId == null) "Delete draft" else "Delete from ${source?.name}", busy || blockedWrite,
+                if (!e.allDay && !showZone) ({ zoneOpen = true }) else null, remove, copyEvent)
             if (!local) CollapseButton(collapse)
         }
         TitleField(e.title, color, title) { edit(e.copy(title = it)) }
@@ -174,13 +208,14 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
         if (showZone) SoftField(e.zone, "Time zone", color, singleLine = true, focusOnStart = zoneOpen && e.zone == ZoneId.systemDefault().id) { edit(e.copy(zone = it)) }
         if (e.ambiguous()) Text("Clock-change overlap: the earlier offset is used.", Modifier.padding(start = 26.dp, top = 6.dp), style = Small, color = Quiet)
         e.problem()?.takeUnless { it == "Enter an event title." && e.title.isBlank() }?.let { Text(it, Modifier.padding(start = 26.dp, top = 8.dp), style = Small.copy(fontSize = 14.sp), color = Berry) }
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (local) {
+                undoEdit?.let { TextButton(onClick = it) { Text("Undo edit", color = Ink) } }
                 if (e.problem() == null) TextButton(onClick = addAnother) { Text("+ Event", color = Ink) }
                 Button(onClick = { focus.clearFocus(); collapse() }, colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Color.White)) { Text("Done") }
             } else if (pending || e.providerId == null) {
-                if (e.providerId != null) TextButton(onClick = discard, enabled = !busy) { Text("Discard changes", color = Ink) }
-                Button(onClick = apply, enabled = e.problem() == null && !busy, modifier = Modifier.weight(1f, fill = false),
+                if (e.providerId != null) TextButton(onClick = discard, enabled = !busy && !blockedWrite) { Text("Discard changes", color = Ink) }
+                Button(onClick = apply, enabled = e.problem() == null && !busy && !blockedWrite, modifier = Modifier.widthIn(max = 320.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Sun, contentColor = Ink)) {
                     Text(if (busy) "Writing to calendar…" else if (e.providerId == null) "Add to ${source?.name}" else "Update ${source?.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -220,13 +255,14 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
 
 @Composable private fun CollapseButton(collapse: () -> Unit) = RoundButton("Collapse event", 40, Color.Transparent, onClick = collapse) { Chevron(Quiet, up = true) }
 
-@Composable private fun MoreMenu(deleteLabel: String, busy: Boolean, zone: (() -> Unit)?, remove: () -> Unit) {
+@Composable private fun MoreMenu(deleteLabel: String, busy: Boolean, zone: (() -> Unit)?, remove: () -> Unit, copyEvent: (() -> Unit)?) {
     var open by remember { mutableStateOf(false) }
     Box {
         RoundButton("Event options", 40, Color.Transparent, onClick = { open = true }) {
             Canvas(Modifier.size(18.dp, 4.dp)) { repeat(3) { drawCircle(Quiet, 2.dp.toPx(), Offset(size.width * (it + .5f) / 3f, size.height / 2)) } }
         }
         DropdownMenu(open, { open = false }) {
+            copyEvent?.let { copy -> DropdownMenuItem(text = { Text("Copy event", color = Ink) }, onClick = { open = false; copy() }) }
             zone?.let { DropdownMenuItem(text = { Text("Time zone", color = Ink) }, onClick = { open = false; it() }) }
             DropdownMenuItem(text = { Text(deleteLabel, color = Berry) }, enabled = !busy, onClick = { open = false; remove() })
         }
@@ -313,7 +349,8 @@ private val presetLengths = listOf(15L to "15 min", 30L to "30 min", 60L to "1 h
  * come with common lengths, the quickest way to say how long something lasts.
  */
 @Composable private fun TimeWheels(time: LocalTime, color: Color, lineThrough: Boolean, length: Long? = null, pickLength: ((Long) -> Unit)? = null, pick: (LocalTime) -> Unit) {
-    val minutes = remember { ((0..55 step 5).toList() + time.minute).distinct().sorted() }
+    val initialMinute = remember { time.minute }
+    val minutes = remember(time.minute) { ((0..55 step 5).toList() + initialMinute + time.minute).distinct().sorted() }
     Box(Modifier.fillMaxWidth().drawBehind {
         if (lineThrough) drawLine(color.copy(alpha = .45f), Offset(8.dp.toPx(), 0f), Offset(8.dp.toPx(), size.height), 2.dp.toPx())
     }.padding(start = 26.dp, end = 6.dp, bottom = 6.dp)) {
@@ -345,11 +382,26 @@ private val presetLengths = listOf(15L to "15 min", 30L to "30 min", 60L to "1 h
     val change by rememberUpdatedState(onChange)
     val current by rememberUpdatedState(selected)
     val scope = rememberCoroutineScope()
+    val choices by rememberUpdatedState(values)
     LaunchedEffect(state) {
-        snapshotFlow { state.isScrollInProgress }.collect { moving -> if (!moving) { val v = values[state.centered().coerceIn(values.indices)]; if (v != current) change(v) } }
+        snapshotFlow { state.isScrollInProgress }.collect { moving -> if (!moving) { val v = choices[state.centered().coerceIn(choices.indices)]; if (v != current) change(v) } }
     }
-    LaunchedEffect(selected) { val i = values.indexOf(selected); if (i >= 0 && !state.isScrollInProgress && state.centered() != i) state.animateScrollToItem(i) }
-    Box(Modifier.width(64.dp).height(row * 5), contentAlignment = Alignment.Center) {
+    LaunchedEffect(selected, values) { val i = values.indexOf(selected); if (i >= 0 && !state.isScrollInProgress && state.centered() != i) state.animateScrollToItem(i) }
+    fun adjust(index: Int): Boolean {
+        if (index !in values.indices) return false
+        scope.launch { state.scrollToItem(index); change(values[index]) }
+        return true
+    }
+    Box(Modifier.width(64.dp).height(row * 5).clearAndSetSemantics {
+        contentDescription = label
+        stateDescription = selected.toString().padStart(2, '0')
+        val index = values.indexOf(selected).coerceAtLeast(0)
+        progressBarRangeInfo = ProgressBarRangeInfo(index.toFloat(), 0f..values.lastIndex.toFloat(), (values.size - 2).coerceAtLeast(0))
+        setProgress { requested -> adjust(kotlin.math.round(requested).toInt().coerceIn(values.indices)) }
+        customActions = listOfNotNull(
+            values.getOrNull(index - 1)?.let { CustomAccessibilityAction("Previous $label: $it") { adjust(index - 1) } },
+            values.getOrNull(index + 1)?.let { CustomAccessibilityAction("Next $label: $it") { adjust(index + 1) } })
+    }, contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxWidth().height(row).background(tint(color, .28f), RoundedCornerShape(12.dp)))
         LazyColumn(Modifier.fillMaxSize(), state = state, flingBehavior = fling, contentPadding = PaddingValues(vertical = row * 2), horizontalAlignment = Alignment.CenterHorizontally) {
             items(values.size) { i ->

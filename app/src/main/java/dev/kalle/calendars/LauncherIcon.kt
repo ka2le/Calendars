@@ -2,14 +2,17 @@ package dev.kalle.calendars
 
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import java.time.LocalDate
-import java.time.ZoneId
+import java.time.ZonedDateTime
 
 /**
  * The launcher icon shows today's date over its month's scene (design/icon-final). A launcher icon is a static
@@ -18,6 +21,9 @@ import java.time.ZoneId
  */
 object LauncherIcon {
     private const val DAY_CHANGED = "dev.kalle.calendars.action.DAY_CHANGED"
+    private const val TAG = "CalendarDate"
+    internal const val REFRESH_JOB_ID = 2401
+    private const val REFRESH_INTERVAL = 30 * 60_000L
 
     fun alias(context: Context, date: LocalDate): ComponentName {
         val mm = date.monthValue.toString().padStart(2, '0')
@@ -30,31 +36,56 @@ object LauncherIcon {
         val pm = context.packageManager
         val today = alias(context, LocalDate.now())
         runCatching {
-            if (pm.getComponentEnabledSetting(today) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
-                pm.setComponentEnabledSetting(today, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
-            // The new entry exists before the old one goes, so launchers can move a home-screen shortcut across.
             val launchers = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName)
             @Suppress("DEPRECATION")
-            pm.queryIntentActivities(launchers, 0)
+            val old = pm.queryIntentActivities(launchers, 0)
                 .map { ComponentName(it.activityInfo.packageName, it.activityInfo.name) }
                 .filter { it != today }
-                .forEach { pm.setComponentEnabledSetting(it, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) }
-        }
+            val needsToday = pm.getComponentEnabledSetting(today) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            if (Build.VERSION.SDK_INT >= 33) {
+                // One package change prevents a transient duplicate launcher entry on newer Android versions.
+                val changes = buildList {
+                    if (needsToday) add(PackageManager.ComponentEnabledSetting(today, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP))
+                    old.forEach { add(PackageManager.ComponentEnabledSetting(it, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)) }
+                }
+                if (changes.isNotEmpty()) pm.setComponentEnabledSettings(changes)
+            } else {
+                // On older Android versions enable the replacement before removing the previous entry.
+                if (needsToday) pm.setComponentEnabledSetting(today, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+                old.forEach { pm.setComponentEnabledSetting(it, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) }
+            }
+        }.onFailure { Log.w(TAG, "Could not update today's launcher icon", it) }
+        runCatching { DateWidgetProvider.updateAll(context) }
+            .onFailure { Log.w(TAG, "Could not refresh the date widget", it) }
         schedule(context)
     }
 
-    /** A few minutes' delay is fine for an icon, so no exact-alarm permission is requested. */
+    /** No exact-alarm or notification permission: the OS may defer background delivery. */
     fun schedule(context: Context) {
-        val alarms = context.getSystemService(AlarmManager::class.java) ?: return
-        val midnight = LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() + 1_000
-        val intent = PendingIntent.getBroadcast(context, 0, Intent(context, DayReceiver::class.java).setAction(DAY_CHANGED),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         runCatching {
-            if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, midnight, intent)
-            else alarms.setWindow(AlarmManager.RTC_WAKEUP, midnight, 10 * 60_000L, intent)
-        }
+            val alarms = context.getSystemService(AlarmManager::class.java) ?: return@runCatching
+            val intent = PendingIntent.getBroadcast(context, 0, Intent(context, DayReceiver::class.java).setAction(DAY_CHANGED),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            // Unlike setWindow, this can be delivered during Doze. It is still deliberately inexact.
+            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextDateRefresh(ZonedDateTime.now()), intent)
+        }.onFailure { Log.w(TAG, "Could not schedule the midnight date refresh", it) }
+        runCatching {
+            val jobs = context.getSystemService(JobScheduler::class.java) ?: return@runCatching
+            // Do not replace a healthy periodic job: doing so on each app/widget update postpones its window.
+            if (jobs.getPendingJob(REFRESH_JOB_ID) == null) {
+                val job = JobInfo.Builder(REFRESH_JOB_ID, ComponentName(context, DateRefreshJob::class.java))
+                    .setPeriodic(REFRESH_INTERVAL)
+                    .setPersisted(true)
+                    .build()
+                if (jobs.schedule(job) != JobScheduler.RESULT_SUCCESS) Log.w(TAG, "Date refresh fallback was not scheduled")
+            }
+        }.onFailure { Log.w(TAG, "Could not schedule the date refresh fallback", it) }
     }
 }
+
+/** Local midnight rather than a fixed 24-hour delay, including daylight-saving and zone changes. */
+internal fun nextDateRefresh(now: ZonedDateTime): Long =
+    now.toLocalDate().plusDays(1).atStartOfDay(now.zone).toInstant().toEpochMilli() + 1_000
 
 class DayReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = LauncherIcon.sync(context)

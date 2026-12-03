@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <!-- Test APK only: a separate process hosts the widget when the provider process is killed. -->
+        <activity android:name="dev.kalle.calendars.WidgetHostCheckActivity" android:exported="true"/>
+    </application>
+</manifest>

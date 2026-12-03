@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_open"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:contentDescription="@string/widget_open" android:focusable="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="center" android:gravity="center_horizontal" android:orientation="vertical">
+    <FrameLayout android:id="@+id/widget_icon"
+        android:layout_width="64dp" android:layout_height="64dp">
+        <ImageView android:id="@+id/widget_scene"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:src="@drawable/widget_scene_preview" android:scaleType="fitXY"
+            android:importantForAccessibility="no" />
+        <!-- Both formats are dates. TextClock follows the host's local clock and time zone,
+             including after our process dies; never replace it with a pre-rendered day bitmap. -->
+        <TextClock android:id="@+id/widget_day_shadow"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:format12Hour="d" android:format24Hour="d"
+            android:gravity="center" android:translationY="-2.48dp"
+            android:fontFamily="sans-serif-black"
+            android:includeFontPadding="false" android:textSize="32dp" android:textColor="#33000000"
+            android:importantForAccessibility="no" />
+        <TextClock android:id="@+id/widget_day"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:format12Hour="d" android:format24Hour="d"
+            android:gravity="center" android:translationY="-3.73dp"
+            android:fontFamily="sans-serif-black"
+            android:includeFontPadding="false" android:textSize="32dp" android:textColor="#FFFFFF"
+            android:importantForAccessibility="yes" />
+    </FrameLayout>
+    <TextView android:id="@+id/widget_label"
+        android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp"
+        android:text="@string/widget_app_name" android:textColor="#FFFFFF" android:textSize="13sp"
+        android:fontFamily="sans-serif" android:gravity="center" android:includeFontPadding="false"
+        android:maxLines="1" android:ellipsize="end"
+        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9sp"
+        android:autoSizeMaxTextSize="13sp" android:autoSizeStepGranularity="1sp"
+        android:shadowColor="#CC000000" android:shadowDx="0" android:shadowDy="1" android:shadowRadius="2"
+        android:importantForAccessibility="no" />
+    </LinearLayout>
+</FrameLayout>
