@@ -1,5 +1,7 @@
 # Calendars
 
+[Open Calendars in your browser](https://ka2le.github.io/Calendars/) — month, week and agenda views, local event editing and portable backups. Google browser sign-in needs OAuth configuration; see [web setup](web/README.md).
+
 A native Android calendar with expanded month, compact month, week and upcoming event views. Use the private offline calendar immediately, or connect calendars already synced through Android. The launcher icon shows the current date against a scene that changes with the month.
 
 [Download Calendars for Android 9 or later](https://github.com/ka2le/Calendars/releases/latest/download/Calendars.apk)
