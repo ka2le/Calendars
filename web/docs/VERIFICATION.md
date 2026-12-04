@@ -16,7 +16,9 @@ No legitimate browser OAuth client ID was found in the Android or public project
 
 ## Public deployment
 
-The production build uses `/Calendars/` for every asset path and publishes only `web/dist/` through `.github/workflows/calendar-web-pages.yml`. The existing repository is public; no former Pages site existed. Deployment URL: https://ka2le.github.io/Calendars/. Final deployment commit/run and remote verification are recorded below after publishing.
+The production build uses `/Calendars/` for every asset path and publishes only `web/dist/` through `.github/workflows/calendar-web-pages.yml`. The existing repository is public; no former Pages site existed. Deployment URL: https://ka2le.github.io/Calendars/.
+
+Implementation commit `3adbe676c381348c506cd71c42ea973e975da92a` deployed successfully in [Pages run 47297754694](https://github.com/ka2le/Calendars/actions/runs/47297754694). The first run exposed two test assumptions about the runner time zone; both were corrected to test actual instants/display-zone behavior and all 12 checks passed in UTC and Europe/Budapest. Live HTTP verification returned 200 for the app, JS/CSS, all three fonts, icon, privacy page and config. `CALENDAR_QA_URL=https://ka2le.github.io/Calendars/ node tests/browser.mjs` then passed the full isolated rendered workflow listed above, including local persistence, portable backup transfer, mobile/orientation transitions and fullscreen. No Google account or personal calendar was used. The live config intentionally has an empty Google client ID.
 
 ## Android change (kept in original checkout)
 
