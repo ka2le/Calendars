@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {destination,localSource,newEvent,problem,googleBody,fromGoogle,weekBlocks,parseBackup,initialState,mergeBackup,monday,isoWeek,onDay} from '../src/model.js';
+import {destination,localSource,newEvent,problem,googleBody,fromGoogle,weekBlocks,parseBackup,initialState,mergeBackup,monday,isoWeek,onDay,zone,instant} from '../src/model.js';
 import {importIcs,exportIcs} from '../src/ics.js';
 const primary={id:'primary@example.test',name:'Main',google:true,primary:true,writable:true};
 const secondary={id:'second@example.test',name:'Other',google:true,writable:true};
@@ -31,7 +31,7 @@ test('zones retain actual instants and DST gaps/overlaps are rejected',()=>{
  assert.ok(problem({...event,endTime:'08:00'}));assert.ok(problem({...event,title:''}));
 });
 test('week overlap lanes remain linear and overnight clips to days',()=>{
- const a={...event,startDate:'2026-12-01',endDate:'2026-12-01'},b={...event,id:'b',startDate:'2026-12-01',endDate:'2026-12-01',startTime:'09:30',endTime:'11:00'};
+ const a={...event,zone:zone(),startDate:'2026-12-01',endDate:'2026-12-01'},b={...event,zone:zone(),id:'b',startDate:'2026-12-01',endDate:'2026-12-01',startTime:'09:30',endTime:'11:00'};
  const blocks=weekBlocks([a,b],'2026-11-30');assert.equal(blocks.length,2);assert.equal(blocks[0].lanes,2);assert.notEqual(blocks[0].lane,blocks[1].lane);assert.equal(blocks[0].start,540);
 });
 test('JSON merge preserves unfinished drafts, detects invalid files and keeps conflicting IDs',()=>{
@@ -45,6 +45,6 @@ test('Android backup imports dates and never retains provider ownership',()=>{
  assert.equal(imported.events[0].startDate,'2026-12-04');assert.equal(imported.drafts[0].source,'google-default');assert.equal(imported.drafts[0].remoteId,undefined);
 });
 test('portable ICS round-trips real local data and reports unsupported recurring records',()=>{
- const imported=importIcs(exportIcs([{...event,title:'A, B; C',notes:'Line 1\nLine 2'}]));assert.equal(imported.events[0].title,'A, B; C');assert.equal(imported.events[0].notes,'Line 1\nLine 2');assert.equal(imported.events[0].startTime,event.startTime);
+ const imported=importIcs(exportIcs([{...event,title:'A, B; C',notes:'Line 1\nLine 2'}]));assert.equal(imported.events[0].title,'A, B; C');assert.equal(imported.events[0].notes,'Line 1\nLine 2');assert.equal(instant(imported.events[0]).toString(),instant(event).toString());
  const repeat=importIcs('BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261204T090000Z\nRRULE:FREQ=DAILY\nEND:VEVENT\nEND:VCALENDAR');assert.equal(repeat.skipped,1);assert.equal(repeat.events.length,0);
 });
