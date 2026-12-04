@@ -17,7 +17,7 @@ test('unavailable or ambiguous Google destination stays unresolved and never sil
  assert.equal(destination(null,[secondary]).id,secondary.id);
  assert.equal(newEvent('2026-12-04').source,'google-default');
 });
-const event={...newEvent('2026-12-04','local'),title:'Planning',zone:'Europe/Budapest'};
+const event={...newEvent('2026-12-04','local'),title:'Planning',startTime:'09:00',endTime:'10:00',zone:'Europe/Budapest'};
 test('Monday-first weeks keep ISO year boundaries',()=>{assert.equal(monday('2021-01-01'),'2020-12-28');assert.equal(isoWeek('2021-01-01'),53);});
 test('all-day multi-day uses exclusive Google UTC-free date boundary',()=>{
  const e={...event,allDay:true,startDate:'2026-03-28',endDate:'2026-03-30'};

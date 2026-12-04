@@ -10,7 +10,7 @@ Monday-first expanded/compact months, ISO weeks, a linear week timetable with ov
 
 New events default to Google: a unique writable primary calendar, or the only writable Google calendar. If unavailable/ambiguous, the draft explicitly asks for a real destination. Choosing “On this browser” is an explicit retained preference. Existing event sources never move. Google writes require an explicit action; local edits autosave. Repeating Google events and read-only sources are displayed with honest restrictions. Edit repeating occurrences/series in Google Calendar. No recurrence authoring, attendees, reminders, Android Provider, launcher widget, background sync or automatic phone sync is provided.
 
-Fullscreen is in Display, works by touch/keyboard, tracks browser exit, explains Esc and reports unsupported browsers. All state remains in the same page during resizing. Fonts are copied from the legitimate app assets with their licenses.
+Fullscreen is a single action in the existing Calendar view menu alongside the app's views and search. It tracks actual browser exit and reports unsupported/denied requests locally. All state remains in the same page during resizing. Fonts are copied from the legitimate app assets with their licenses.
 
 ## Google setup (not configured in this checkout)
 
@@ -36,3 +36,5 @@ Local storage key: `ka2le.calendars.web.v1`. Portable backups include local even
 ## Verification
 
 `npm test` checks destination policy, timezone/DST and exclusive all-day boundaries, week lanes, JSON/Android/ICS import, and Google stable-ID/ETag contracts without a live account. See `docs/VERIFICATION.md` for actual rendered QA and deployment evidence. Browser limitations and OAuth setup are distinct from build success.
+
+The Android matching pass, current-emulator interaction evidence and reusable reference location are documented in [ANDROID_PARITY.md](docs/ANDROID_PARITY.md). Durable originals and their provenance are indexed at `E:/Codex/App UI Reference/calendars/README.md` for future portfolio work.

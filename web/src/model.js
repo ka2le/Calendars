@@ -10,8 +10,9 @@ export const monday = d => plus(d,1-date(d).dayOfWeek);
 export const monthMove = (d,n) => date(d).add({months:n}).toString();
 export const isoWeek = d => date(d).weekOfYear;
 export const dateLabel = (d,opts={day:'numeric',month:'long'}) => date(d).toLocaleString('en-GB',opts);
-export function newEvent(day,source='google-default') {
- return {id:crypto.randomUUID(),source,title:'',startDate:day,endDate:day,startTime:'09:00',endTime:'10:00',allDay:false,zone:zone(),location:'',notes:''};
+export function newEvent(day,source='google-default',now=Temporal.Now.plainDateTimeISO()) {
+ const start=now.toPlainDate().toString()===day&&now.hour<23?Temporal.PlainDateTime.from(`${day}T${String(now.hour).padStart(2,'0')}:00`).add({hours:1}):Temporal.PlainDateTime.from(`${day}T09:00`),end=start.add({hours:1});
+ return {id:crypto.randomUUID(),source,title:'',startDate:start.toPlainDate().toString(),endDate:end.toPlainDate().toString(),startTime:start.toPlainTime().toString({smallestUnit:'minute'}),endTime:end.toPlainTime().toString({smallestUnit:'minute'}),allDay:false,zone:zone(),location:'',notes:''};
 }
 export function destination(preference,sources) {
  if(preference!==null && preference!==undefined) return {id:preference,unavailable:!sources.some(s=>s.id===preference&&s.writable)};

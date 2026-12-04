@@ -1,5 +1,11 @@
 # Calendar web verification — 4 December 2026
 
+## Follow-up Android matching pass
+
+The current UI and verification are described in [ANDROID_PARITY.md](ANDROID_PARITY.md).18 focused checks and the current isolated browser workflow pass. A fresh task-owned Android36 emulator ran the rebuilt APK; native navigation, editors/pickers, real keyboard entry, contextual creation, Delete/Undo and relaunch persistence were exercised. Fourteen original Android references and web comparisons are indexed at `E:/Codex/App UI Reference/calendars/README.md`. Separate new alignment and cleanup agents completed bounded passes. The owner performed the final current-native/web comparison. Existing storage/import/export and Google-first destination policy are retained; Google browser OAuth remains unconfigured.
+
+The sections below retain the original implementation's historical evidence; its Display menu and older editing details were superseded by this matching pass.
+
 ## Focused model and integration contracts
 
 `npm test`: 12 checks passed. Covers Google-first creation/explicit destination preservation/unavailable ambiguity, Monday/ISO boundaries, all-day exclusive Google dates, timezone/DST validation, week overlap lanes, JSON conflict-safe merge, Android-format import, portable ICS with unsupported recurrence reporting, stable-ID Google add reconciliation, disconnect cleanup, and original-calendar/ETag update/delete behavior. Google requests are intercepted at the client contract; no real account or writes are used.
