@@ -1,5 +1,9 @@
 # Calendars
 
+## Android release — 8 December 2026
+
+On-device photo-to-event drafts with explicit review, model selection, editable extraction prompt, recipient context, and sensible missing-time defaults. The destination-calendar policy is included in source. See [verified 0.1.2 source and APK notes](RELEASE-2026-12-08.md).
+
 [Open Calendars in your browser](https://ka2le.github.io/Calendars/) — month, week and agenda views, local event editing and portable backups. Google browser sign-in needs OAuth configuration; see [web setup](web/README.md).
 
 A native Android calendar with expanded month, compact month, week and upcoming event views. Use the private offline calendar immediately, or connect calendars already synced through Android. The launcher icon shows the current date against a scene that changes with the month.

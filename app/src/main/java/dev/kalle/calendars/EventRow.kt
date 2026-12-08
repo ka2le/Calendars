@@ -89,7 +89,8 @@ import kotlin.math.abs
                          modifier: Modifier = Modifier, edit: (EventDraft) -> Unit, changeSource: (String) -> Unit, remove: () -> Unit, pending: Boolean, busy: Boolean,
                          apply: () -> Unit, discard: () -> Unit, systemEdit: () -> Unit, addAnother: () -> Unit,
                          reveal: Boolean, revealed: () -> Unit, undoEdit: (() -> Unit)? = null, copyEvent: (() -> Unit)? = null,
-                         writeProblem: DeviceCalendars.WriteProblem? = null, recoverWrite: () -> Unit = {}, writeRecoveryLabel: String? = null) {
+                         writeProblem: DeviceCalendars.WriteProblem? = null, recoverWrite: () -> Unit = {}, writeRecoveryLabel: String? = null,
+                         photoContext: (@Composable () -> Unit)? = null) {
     val color = sourceColor(source); val writable = source?.writable == true
     val requester = remember { BringIntoViewRequester() }
     var animatedHeight by remember(expanded) { mutableIntStateOf(0) }
@@ -107,9 +108,10 @@ import kotlin.math.abs
         Surface(Modifier.weight(1f).onSizeChanged { animatedHeight = it.height }.animateContentSize()
             .onSizeChanged { contentHeight = it.height }, shape = CardShape, color = tint(color, if (expanded) .11f else .15f)) {
             Column {
+            photoContext?.invoke()
             when {
                 !expanded -> Summary(e, source, color, pending, writable, today, expand)
-                !writable || e.recurring -> Details(e, source, color, writable, today, expand, systemEdit)
+                (!writable && e.providerId != null) || e.recurring -> Details(e, source, color, writable, today, expand, systemEdit)
                 else -> Editor(e, source, sources, color, pending, busy, today, focusNew, focused, expand, edit, changeSource, remove, apply, discard, addAnother, undoEdit, copyEvent, writeProblem?.uncertain == true)
             }
             writeProblem?.let { problem ->
@@ -141,7 +143,7 @@ private fun spanText(e: EventDraft, today: LocalDate): String? {
 }
 
 @Composable private fun Summary(e: EventDraft, source: Source?, color: Color, pending: Boolean, writable: Boolean, today: LocalDate, expand: () -> Unit) {
-    val status = when { e.recurring -> " · repeats"; pending -> " · unsent draft"; source != null && !writable -> " · read-only"; else -> "" }
+    val status = when { e.reviewRequired -> " · review before saving"; e.recurring -> " · repeats"; pending -> " · unsent draft"; source != null && !writable -> " · read-only"; else -> "" }
     Row(Modifier.fillMaxWidth().clickable(onClick = expand).height(IntrinsicSize.Min).padding(vertical = 11.dp)) {
         Box(Modifier.padding(start = 10.dp).width(4.dp).fillMaxHeight().background(color, RoundedCornerShape(2.dp)))
         Column(Modifier.weight(1f).padding(start = 11.dp, end = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -198,7 +200,7 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
             }
             MoreMenu(if (local) "Delete event" else if (e.providerId == null) "Delete draft" else "Delete from ${source?.name}", busy || blockedWrite,
                 if (!e.allDay && !showZone) ({ zoneOpen = true }) else null, remove, copyEvent)
-            if (!local) CollapseButton(collapse)
+            if (!local || e.reviewRequired) CollapseButton(collapse)
         }
         TitleField(e.title, color, title) { edit(e.copy(title = it)) }
         TimeLine(e, color, today, edit)
@@ -207,17 +209,36 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
         if (notesOpen || e.notes.isNotEmpty()) SoftField(e.notes, "Notes", color, singleLine = false, focusOnStart = notesOpen && e.notes.isEmpty()) { edit(e.copy(notes = it)) }
         if (showZone) SoftField(e.zone, "Time zone", color, singleLine = true, focusOnStart = zoneOpen && e.zone == ZoneId.systemDefault().id) { edit(e.copy(zone = it)) }
         if (e.ambiguous()) Text("Clock-change overlap: the earlier offset is used.", Modifier.padding(start = 26.dp, top = 6.dp), style = Small, color = Quiet)
-        e.problem()?.takeUnless { it == "Enter an event title." && e.title.isBlank() }?.let { Text(it, Modifier.padding(start = 26.dp, top = 8.dp), style = Small.copy(fontSize = 14.sp), color = Berry) }
+        if (source?.writable != true) Text("This draft's calendar is unavailable or read-only. Choose a writable calendar above, or restore its account and calendar access. Your edits stay here until you explicitly add the event.", Modifier.padding(top = 8.dp), style = Small, color = Berry)
+        e.problem()?.takeUnless { it == "Enter an event title." && e.title.isBlank() }?.let { problem ->
+            val missingPhotoValue = e.reviewRequired && when (problem) {
+                "Start date needs dd.mm.yyyy." -> e.startDate.isBlank()
+                "End date needs dd.mm.yyyy." -> e.endDate.isBlank()
+                "Start time needs 24-hour HH:mm." -> e.startTime.isBlank()
+                "End time needs 24-hour HH:mm." -> e.endTime.isBlank()
+                else -> false
+            }
+            val message = if (missingPhotoValue) when (problem) {
+                "Start date needs dd.mm.yyyy." -> "Choose the appointment date before saving."
+                "End date needs dd.mm.yyyy." -> "Choose an end date before saving."
+                "Start time needs 24-hour HH:mm." -> "Choose the appointment start time before saving."
+                else -> "Choose an end time before saving."
+            } else problem
+            Text(message, Modifier.padding(start = 26.dp, top = 8.dp), style = Small.copy(fontSize = 14.sp), color = if (missingPhotoValue) Quiet else Berry)
+        }
         FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (local) {
+            if (local && e.reviewRequired) {
+                TextButton(onClick = discard, enabled = !busy) { Text("Discard", color = Ink) }
+                Button(onClick = apply, enabled = e.problem() == null && !busy, colors = ButtonDefaults.buttonColors(containerColor = Sun, contentColor = Ink)) { Text("Save event") }
+            } else if (local) {
                 undoEdit?.let { TextButton(onClick = it) { Text("Undo edit", color = Ink) } }
                 if (e.problem() == null) TextButton(onClick = addAnother) { Text("+ Event", color = Ink) }
                 Button(onClick = { focus.clearFocus(); collapse() }, colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Color.White)) { Text("Done") }
             } else if (pending || e.providerId == null) {
-                if (e.providerId != null) TextButton(onClick = discard, enabled = !busy && !blockedWrite) { Text("Discard changes", color = Ink) }
-                Button(onClick = apply, enabled = e.problem() == null && !busy && !blockedWrite, modifier = Modifier.widthIn(max = 320.dp),
+                if (e.providerId != null || e.reviewRequired) TextButton(onClick = discard, enabled = !busy && !blockedWrite) { Text(if (e.reviewRequired && e.providerId == null) "Discard" else "Discard changes", color = Ink) }
+                Button(onClick = apply, enabled = source?.writable == true && e.problem() == null && !busy && !blockedWrite, modifier = Modifier.widthIn(max = 320.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Sun, contentColor = Ink)) {
-                    Text(if (busy) "Writing to calendar…" else if (e.providerId == null) "Add to ${source?.name}" else "Update ${source?.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (busy) "Writing to calendar…" else if (source?.writable != true) "Choose a writable calendar" else if (e.providerId == null) "Add to ${source.name}" else "Update ${source.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -231,11 +252,11 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
     val choices = sources.filter { it.writable }
     var open by remember { mutableStateOf(false) }
     Box {
-        Row(Modifier.clip(CircleShape).background(Color.White).then(if (choices.size > 1) Modifier.clickable { open = true } else Modifier)
+        Row(Modifier.clip(CircleShape).background(Color.White).then(if (choices.size > 1 || (choices.isNotEmpty() && source?.writable != true)) Modifier.clickable { open = true } else Modifier)
             .heightIn(min = 36.dp).padding(start = 10.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).background(color, CircleShape))
             Text(source?.name ?: "Choose calendar", Modifier.padding(start = 8.dp, end = 6.dp), style = Small.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), color = Ink)
-            if (choices.size > 1) Chevron(Quiet, down = true)
+            if (choices.size > 1 || (choices.isNotEmpty() && source?.writable != true)) Chevron(Quiet, down = true)
         }
         DropdownMenu(open, { open = false }) {
             choices.forEach { s ->
@@ -291,7 +312,7 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
     Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp)) {
         Stop(color, filled = true, lineAbove = false, lineBelow = true) {
             DateChip(e.startDate, start, today, "Start date", picking == "startDate", color) { open("startDate") }
-            if (!e.allDay) TimeChip(e.startTime, "Start time", picking == "startTime", color) { open("startTime") }
+            if (!e.allDay) TimeChip(e.startTime, "Start time", picking == "startTime", color, e.reviewRequired) { open("startTime") }
         }
         when (picking) {
             "startDate" -> DatePicker(start ?: today, today, color, lineThrough = true) { edit(e.withStartDate(it)); picking = "" }
@@ -299,7 +320,7 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
         }
         Stop(color, filled = false, lineAbove = true, lineBelow = false, trailing = e.lengthLabel()) {
             DateChip(e.endDate, end, today, "End date", picking == "endDate", color) { open("endDate") }
-            if (!e.allDay) TimeChip(e.endTime, "End time", picking == "endTime", color) { open("endTime") }
+            if (!e.allDay) TimeChip(e.endTime, "End time", picking == "endTime", color, e.reviewRequired) { open("endTime") }
         }
         when (picking) {
             "endDate" -> DatePicker(end ?: start ?: today, today, color, lineThrough = false) { edit(e.copy(endDate = it.format(dateFormat))); picking = "" }
@@ -332,12 +353,13 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
     }
 }
 
-@Composable private fun TimeChip(raw: String, label: String, open: Boolean, color: Color, onClick: () -> Unit) {
+@Composable private fun TimeChip(raw: String, label: String, open: Boolean, color: Color, photoReview: Boolean = false, onClick: () -> Unit) {
     val valid = parseTime(raw) != null
-    Box(Modifier.clip(ChipShape).background(if (open) tint(color, .35f) else Color.White).then(if (valid) Modifier else Modifier.border(1.5.dp, Berry, ChipShape))
+    val incomplete = photoReview && raw.isBlank()
+    Box(Modifier.clip(ChipShape).background(if (open) tint(color, .35f) else Color.White).then(if (valid || incomplete) Modifier else Modifier.border(1.5.dp, Berry, ChipShape))
         .clickable(onClick = onClick).semantics(mergeDescendants = true) { contentDescription = label; stateDescription = raw.ifBlank { "not set" }; role = Role.Button }
         .heightIn(min = 40.dp).widthIn(min = 72.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-        Text(raw.ifBlank { "--:--" }, style = TextStyle(fontFamily = Round, fontWeight = FontWeight.Medium, fontSize = 17.sp, color = if (valid) Ink else Berry))
+        Text(raw.ifBlank { if (incomplete) label else "--:--" }, style = TextStyle(fontFamily = Round, fontWeight = FontWeight.Medium, fontSize = 17.sp, color = if (valid || incomplete) Ink else Berry))
     }
 }
 
@@ -406,7 +428,7 @@ private val presetLengths = listOf(15L to "15 min", 30L to "30 min", 60L to "1 h
         LazyColumn(Modifier.fillMaxSize(), state = state, flingBehavior = fling, contentPadding = PaddingValues(vertical = row * 2), horizontalAlignment = Alignment.CenterHorizontally) {
             items(values.size) { i ->
                 val v = values[i]; val on = v == selected; val text = v.toString().padStart(2, '0')
-                Box(Modifier.fillMaxWidth().height(row).clickable { scope.launch { state.animateScrollToItem(i) } }
+                Box(Modifier.fillMaxWidth().height(row).clickable { scope.launch { state.animateScrollToItem(i); change(v) } }
                     .semantics { contentDescription = "$label $text"; if (on) this.selected = true }, contentAlignment = Alignment.Center) {
                     Text(text, style = TextStyle(fontFamily = Round, fontSize = if (on) 22.sp else 17.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (on) Ink else Quiet.copy(alpha = .75f)))

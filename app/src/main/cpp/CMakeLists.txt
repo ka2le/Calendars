@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.31)
+project(calendar_model_files LANGUAGES CXX)
+add_library(calendar_model_files SHARED model_files.cpp)
+target_compile_features(calendar_model_files PRIVATE cxx_std_17)
+target_link_libraries(calendar_model_files PRIVATE dl)

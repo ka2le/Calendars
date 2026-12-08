@@ -14,7 +14,7 @@ class AppChecks:Instrumentation(){
  private var passed=0
  private var mode=""
  override fun onCreate(arguments:Bundle?){mode=arguments?.getString("mode")?:"";super.onCreate(arguments);start()}
- override fun onStart(){try{if(mode=="selected")selectedChecks()else if(mode=="expansion-scroll")expansionScrollChecks()else if(mode=="page-scroll")pageScrollChecks()else if(mode=="week-timeline")weekTimelineChecks()else if(mode=="views-compact")viewCompactChecks()else if(mode=="views")viewChecks()else if(mode=="cleanup")cleanupChecks()else if(mode=="compact")compactChecks()else if(mode=="permission")permissionChecks()else checks();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","\n$passed native checks passed.\n")})}catch(e:Throwable){capture("failure");finish(Activity.RESULT_CANCELED,Bundle().apply{putString("stream",e.stackTraceToString())})}}
+ override fun onStart(){try{if(mode=="photo-review")photoImportChecks(false)else if(mode=="photo-import")photoImportChecks(true)else if(mode=="selected")selectedChecks()else if(mode=="expansion-scroll")expansionScrollChecks()else if(mode=="page-scroll")pageScrollChecks()else if(mode=="week-timeline")weekTimelineChecks()else if(mode=="views-compact")viewCompactChecks()else if(mode=="views")viewChecks()else if(mode=="cleanup")cleanupChecks()else if(mode=="compact")compactChecks()else if(mode=="permission")permissionChecks()else checks();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","\n$passed native checks passed.\n")})}catch(e:Throwable){capture("failure");finish(Activity.RESULT_CANCELED,Bundle().apply{putString("stream",e.stackTraceToString())})}}
  private fun check(label:String,value:Boolean){require(value){label};passed++;sendStatus(0,Bundle().apply{putString("stream","PASS $label\n")})}
  private fun await(label:String,f:()->Boolean){val until=SystemClock.uptimeMillis()+15000;while(SystemClock.uptimeMillis()<until){if(f())return;SystemClock.sleep(120)};error("Timed out: $label")}
  private fun find(text:String):Node?{if(android.os.Build.VERSION.SDK_INT>=33)uiAutomation.clearCache();fun walk(n:Node?):Node?{if(n==null)return null;if(n.text?.toString()==text||n.contentDescription?.toString()==text)return n;for(i in 0 until n.childCount)walk(n.getChild(i))?.let{return it};return null};return walk(uiAutomation.rootInActiveWindow)}
@@ -27,6 +27,62 @@ class AppChecks:Instrumentation(){
  private fun scroll(){shell("input swipe 220 670 220 250 400");SystemClock.sleep(250)}
  private fun capture(name:String){SystemClock.sleep(300);uiAutomation.takeScreenshot()?.let{b->val dir=File(targetContext.filesDir,"checks").apply{mkdirs()};File(dir,"$name.png").outputStream().use{b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};b.recycle()}}
  private fun launch():MainActivity{shell("cmd statusbar collapse");return startActivitySync(Intent(targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity}
+ private fun photoImportChecks(pickers:Boolean){
+ fun photoBounds(n:Node)=android.graphics.Rect().also{n.getBoundsInScreen(it)}
+ require(android.os.Build.HARDWARE.contains("ranchu") || android.os.Build.FINGERPRINT.contains("generic")){"Photo UI fixtures run only on the task-owned emulator"}
+ val view=targetContext.getSharedPreferences("view",0)
+ targetContext.getSharedPreferences("photo-models",0).edit().clear().commit()
+ targetContext.getSharedPreferences("photo-import",0).edit().clear().commit()
+ targetContext.getSharedPreferences("scroll",0).edit().clear().commit()
+ view.edit().clear().putString("mode","MONTH_EXPANDED").commit()
+ Store(targetContext).change{Book()}
+ var a=launch()
+ fun loaded():Boolean { val field=a.photoAi.javaClass.getDeclaredField("engine");field.isAccessible=true;return field.get(a.photoAi)!=null }
+ await("camera entry"){find("Event from photo")!=null}
+ check("Launching Calendar does not load an image model",!loaded()&&!a.photoAi.state.value.preparing&&!a.photoAi.state.value.reading)
+ capture("photo-calendar-entry")
+ tap("Event from photo");await("model menu row"){find("Choose image model")!=null};tap("Choose image model");await("image settings"){find("Choose model file")!=null};capture("photo-settings")
+ check("Settings does not initialize an engine",!loaded())
+ if(pickers){
+ tap("Choose model file");await("file picker opened"){uiAutomation.rootInActiveWindow?.packageName?.toString()?.contains("documentsui")==true};shell("input keyevent KEYCODE_BACK");await("file picker cancelled"){find("Choose model file")!=null}
+ check("Cancelling model-file selection preserves configuration",a.photoAi.models.state.value.selected==null&&!loaded())
+ tap("Model folder");await("folder picker opened"){uiAutomation.rootInActiveWindow?.packageName?.toString()?.contains("documentsui")==true};shell("input keyevent KEYCODE_BACK");await("folder picker cancelled"){find("Choose model file")!=null}
+ check("Cancelling model-folder selection preserves configuration",a.photoAi.models.state.value.folder==null&&!loaded())
+ }else sendStatus(0,Bundle().apply{putString("stream","SKIPPED system picker checks: emulator DocumentsUI/System UI ANRs recorded separately.\n")})
+ tap("Back to calendar")
+ tap("Event from photo");await("photo choices"){find("Take photo")!=null&&find("Recent images")!=null};capture("photo-source-menu")
+ shell("input keyevent KEYCODE_BACK");await("photo menu closed"){find("Take photo")==null}
+ check("Dismissing photo actions does not load a model",!loaded())
+ val image=File(a.photoAi.photosDirectory,"fixture-letter.jpg")
+ val bitmap=android.graphics.Bitmap.createBitmap(640,860,android.graphics.Bitmap.Config.ARGB_8888)
+ android.graphics.Canvas(bitmap).apply { drawColor(android.graphics.Color.WHITE);val paint=android.graphics.Paint().apply{color=android.graphics.Color.BLACK;textSize=26f};drawText("Appointment",50f,110f,paint);drawText("17 December 2026, 13:20",50f,170f,paint);drawText("Clinic, entrance 70",50f,225f,paint) }
+ image.outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,90,it)};bitmap.recycle()
+ val draft=PhotoEventJson.parse("{\"title\":\"Photo review fixture\",\"start_date\":\"2026-12-17\",\"start_time\":\"13:20\",\"location\":\"Clinic, entrance 70\"}","local",ZoneId.systemDefault().id,image.name)
+ runOnMainSync{a.store.edit(draft)}
+ check("A local photo result remains an unconfirmed draft",a.store.book.local.isEmpty()&&a.store.book.drafts.single().reviewRequired)
+ tap("Photo review fixture");await("review revealed"){find("Save event")?.let{photoBounds(it).bottom<=photoBounds(find("Calendar page")!!).bottom}==true}
+ runOnMainSync{a.finish()};waitForIdleSync();view.edit().putString("expanded",draft.id).commit();a=launch()
+ await("restored photo editor"){find("Save event")!=null};capture("photo-review-default-duration")
+ tap("Expand source photo");capture("photo-source-expanded");tap("Collapse source photo")
+ check("Review draft and photo survive reopening",a.store.book.drafts.single().photo==image.name&&image.isFile)
+ check("Missing end time defaults to an editable one-hour event",a.store.book.drafts.single().endTime=="14:20"&&generateSequence(find("Save event")){it.parent}.none{!it.isEnabled}&&a.store.book.local.isEmpty())
+ tap("End time");tap("30 min");await("chosen duration"){a.store.book.drafts.single().endTime=="13:50"}
+ check("Editing a photo draft does not publish it",a.store.book.local.isEmpty())
+ tap("End time");await("save after closing time picker"){find("Save event")!=null};capture("photo-review-ready");tap("Save event")
+ await("explicit local save"){a.store.book.local.any{it.id==draft.id}&&a.store.book.drafts.none{it.id==draft.id}}
+ check("Explicit save promotes only the reviewed event",!a.store.book.local.single().reviewRequired)
+ val discard=draft.copy(id=uid(),title="Discard photo fixture")
+ runOnMainSync{a.store.edit(discard);a.finish()};waitForIdleSync();targetContext.getSharedPreferences("scroll",0).edit().clear().commit();view.edit().putString("expanded","").commit();a=launch()
+ tap("Discard photo fixture")
+ await("discard action"){find("Discard")!=null};tap("Discard")
+ await("discarded draft"){a.store.book.drafts.none{it.id==discard.id}}
+ check("Discard preserves the already saved event",a.store.book.local.single().id==draft.id)
+ tap("Event from photo");await("model menu row"){find("Choose image model")!=null};tap("Choose image model");await("settings before reflow"){find("Choose model file")!=null}
+ shell("wm size 1280x720");await("settings after reflow"){find("Choose model file")!=null};SystemClock.sleep(900);capture("photo-settings-landscape")
+ check("Settings remains usable in a wide viewport",find("Back to calendar")!=null&&find("Choose model file")!=null)
+ shell("wm size reset");SystemClock.sleep(700)
+ capture("photo-final")
+ }
  private fun expansionScrollChecks(){
  val today=LocalDate.now();val prefs=targetContext.getSharedPreferences("view",0);val scrollPrefs=targetContext.getSharedPreferences("scroll",0)
  val fixtures=(0 until 16).map{i->EventDraft(title="Reveal appointment $i",startDate=today.format(dateFormat),endDate=today.format(dateFormat),startTime="%02d:00".format(6+i),endTime="%02d:30".format(6+i))}

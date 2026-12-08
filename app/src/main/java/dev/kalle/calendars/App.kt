@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -114,6 +115,11 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
     var viewName by rememberSaveable { mutableStateOf(CalendarView.restored(prefs.getString("mode", null), prefs.getBoolean("titles", true)).name) }
     val view = CalendarView.valueOf(viewName)
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    val ai = activity.photoAi
+    val aiSettings by ai.models.state.collectAsStateWithLifecycle()
+    val photoResult by ai.result.collectAsStateWithLifecycle()
+    LaunchedEffect(aiSettings.selected) { ai.modelChanged() }
     var focusNew by remember { mutableStateOf(false) }
     var reveal by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -138,14 +144,21 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
     fun setup() { try { activity.startActivity(Intent(Settings.ACTION_SYNC_SETTINGS)) } catch (e: Exception) { notice = "Account settings could not be opened: ${e.message}" } }
     fun undo(e: EventDraft) { scope.launch { if (snack.showSnackbar("${e.title.ifBlank { "Event draft" }} removed", "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) { store.edit(e); expanded = e.id } } }
     fun removeLocal(e: EventDraft) { store.change { it.copy(local = it.local.filterNot { v -> v.id == e.id }, drafts = it.drafts.filterNot { v -> v.id == e.id }) }; expanded = ""; undo(e) }
-    fun add(date: LocalDate = if (eventView) today else day) { val e = newEvent(book.destination, date); store.edit(e); expanded = e.id; focusNew = true; reveal = e.id }
+    fun add(date: LocalDate = if (eventView) today else day) {
+        val destination = newEventDestination(book, sourceList)
+        val e = newEvent(destination.source, date)
+        store.change { it.copy(selected = it.selected + e.source) }
+        store.edit(e); expanded = e.id; focusNew = true; reveal = e.id
+        destination.notice?.let { notice = it }
+    }
     fun goToday() { dayText = today.toString(); monthText = YearMonth.from(today).toString(); expanded = ""; scope.launch { list.animateScrollToItem(0) } }
     SideEffect { activity.month = queryMonth; prefs.edit().putString("day", dayText).putString("month", monthText).putString("expanded", expanded).putString("mode", viewName).putString("upcoming-through", through.toString()).apply() }
     LaunchedEffect(queryMonth, eventView, through) { device.refresh(queryMonth, if (eventView) through else null) }
-    BackHandler(expanded.isNotEmpty() || sourcesOpen || searching) { if (sourcesOpen) sourcesOpen = false else if (expanded.isNotEmpty()) expanded = "" else searching = false }
+    BackHandler(settingsOpen || expanded.isNotEmpty() || sourcesOpen || searching) { if (settingsOpen) settingsOpen = false else if (sourcesOpen) sourcesOpen = false else if (expanded.isNotEmpty()) expanded = "" else searching = false }
     val originals = device.events.associateBy { it.id }
     val events = (book.local + device.events.map { e -> book.drafts.firstOrNull { it.id == e.id || (!e.recurring && it.providerId != null && it.providerId == e.providerId) } ?: device.writeProblems.values.firstOrNull { it.event.id == e.id || (!e.recurring && it.event.providerId == e.providerId) }?.event ?: e } + book.drafts + device.writeProblems.values.map { it.event }.filter { failed -> failed.providerId == null || device.events.none { it.providerId == failed.providerId } }).distinctBy { it.id }
-    val visible = events.filter { it.source in book.selected || it.id == expanded }
+    val reviews = book.drafts.filter { it.reviewRequired }
+    val visible = events.filter { !it.reviewRequired && (it.source in book.selected || it.id == expanded) }
     val hasDeviceCalendars = book.selected.any { it != "local" }
     val searchRange = if (eventView) Days(today, through) else Days(gridStart(month), gridStart(month).plusDays(41))
     val coveringRead = device.covers(if (searching) searchRange.first else if (eventView) today else day,
@@ -159,14 +172,20 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
     val lines = if (searching) upcomingLines(visible.filter { it.matches(query) && it.dayRange()?.let { days -> days.first <= searchRange.last && days.last >= searchRange.first } == true || it.id == expanded }, searchRange.first, searchRange.last, expanded)
         else if (eventView) upcomingLines(visible, today, if (hasDeviceCalendars) through else LocalDate.MAX, expanded)
         else visible.filter { it.onDay(day) || it.id == expanded }.sortedWith(agendaOrder).map { AgendaLine.Event(it, day) }
-    LaunchedEffect(reveal, expanded, lines.map { it.key }, view) {
+    LaunchedEffect(reveal, expanded, lines.map { it.key }, reviews.map { it.id }, view) {
         reveal?.takeIf { it == expanded }?.let { id ->
-            val index = lines.indexOfFirst { it.key == id }
+            val reviewIndex = reviews.indexOfFirst { it.id == id }
+            val lineIndex = lines.indexOfFirst { it.key == id }
+            // The read panel occupies a list item even while empty. Photo drafts live before the
+            // normal agenda and use distinct keys, but share the same reveal/editor contract.
+            val key = if (reviewIndex >= 0) "photo-$id" else id
+            val index = if (reviewIndex >= 0) headerCount + 1 + reviewIndex
+                else if (lineIndex >= 0) headerCount + 1 + reviews.size + lineIndex else -1
             // An offscreen row must be composed before it can reveal its full expanded bounds.
             // Visible rows keep their position; EventRow scrolls only as far as necessary.
-            if (index >= 0 && list.layoutInfo.visibleItemsInfo.none { it.key == id }) {
+            if (index >= 0 && list.layoutInfo.visibleItemsInfo.none { it.key == key }) {
                 val edge = (list.layoutInfo.viewportEndOffset - 1).coerceAtLeast(0)
-                list.scrollToItem(index + headerCount, -edge)
+                list.scrollToItem(index, -edge)
             }
         }
     }
@@ -183,8 +202,71 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
         }
     }
 
+    LaunchedEffect(photoResult, store.error) {
+        if (store.error != null) return@LaunchedEffect
+        photoResult?.let { event ->
+            // A failed disk write can already leave the draft in memory. Retry saves that
+            // version, including any edits made since; do not overwrite it with model output.
+            if (store.book.drafts.none { it.id == event.id }) store.edit(event)
+            if (store.error == null && store.book.drafts.any { it.id == event.id }) {
+                expanded = event.id; reveal = event.id; focusNew = false
+                ai.acknowledge()
+            }
+        }
+    }
+    val renderEvent: @Composable (EventDraft, LocalDate, Modifier) -> Unit = { e, eventDay, rowModifier ->
+                            val source = sourceList.firstOrNull { it.id == e.source }; val pending = book.drafts.any { it.id == e.id }
+                            EventRow(e, source, expanded == e.id, focusNew && expanded == e.id, { focusNew = false }, {
+                                expanded = if (expanded == e.id) "" else e.id
+                                reveal = e.id.takeIf { expanded == it }
+                            }, sourceList, today,
+                                modifier = rowModifier,
+                                edit = { next -> history.record(e, next, android.os.SystemClock.uptimeMillis()); historyVersion++; store.edit(next) },
+                                changeSource = { s -> store.change { it.copy(destination = s, destinationExplicit = true) }; store.edit(e.copy(source = s)) },
+                                remove = {
+                                    if (e.source == "local" || e.providerId == null) removeLocal(e)
+                                    else device.write(e, true, queryMonth) { saved -> store.change { it.acceptWritten(e, saved, true) }; if (expanded == e.id) expanded = ""; notice = "Event deleted in Android Calendar Provider. Account sync is managed by Android." }
+                                },
+                                pending = pending, busy = device.writing,
+                                apply = {
+                                    if (e.source == "local") {
+                                        store.edit(e.copy(reviewRequired = false, photo = null, photoWarnings = "")); expanded = ""
+                                        notice = "Event saved on this device."
+                                    } else if (!device.canWrite()) { device.permissionProblem(e); request() }
+                                    else device.write(e, month = queryMonth) { saved ->
+                                        store.change { it.acceptWritten(e, saved) }
+                                        if (expanded == e.id) expanded = store.book.drafts.firstOrNull { it.providerId == saved.providerId }?.id ?: ""
+                                        notice = "Submitted version saved to Android Calendar Provider. Any newer edits remain unsent. Account sync is managed by Android."
+                                    }
+                                },
+                                discard = { val original = originals[e.id]; store.change { it.copy(drafts = it.drafts.filterNot { d -> d.id == e.id }) }; if (original == null) expanded = "" },
+                                systemEdit = {
+                                    try {
+                                        activity.startActivity(Intent(Intent.ACTION_EDIT, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, e.providerId!!))
+                                            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, e.instanceBegin ?: 0).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, e.bounds().second))
+                                    } catch (ex: Exception) { notice = "No system calendar editor is available. Install or enable a calendar app to edit recurring events." }
+                                },
+                                addAnother = { add(eventDay) }, reveal = reveal == e.id, revealed = { if (reveal == e.id) reveal = null },
+                                undoEdit = if (e.source == "local" && historyVersion >= 0 && history.canUndo(e.id)) ({ history.undo(e.id)?.let(store::edit); historyVersion++ }) else null,
+                                copyEvent = if (e.source == "local" && e.providerId == null && !e.recurring && !e.reviewRequired) ({
+                                    val copy = e.localCopy(); store.edit(copy); expanded = copy.id; focusNew = true; reveal = copy.id
+                                }) else null,
+                                writeProblem = device.writeProblems[e.id], recoverWrite = {
+                                    val problem = device.writeProblems[e.id]
+                                    if (!device.canRead() || (problem?.uncertain != true && !device.canWrite()))
+                                        activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}")))
+                                    else if (problem?.uncertain == true) device.reconcile(e.id, queryMonth) { saved ->
+                                        store.change { it.acceptWritten(problem.event, saved, problem.delete) }
+                                        if (expanded == e.id) expanded = store.book.drafts.firstOrNull { it.providerId == saved.providerId }?.id ?: ""
+                                        notice = "Checked Android Calendar Provider: the submitted change is present. Newer edits remain unsent."
+                                    } else { sourcesOpen = true; device.refresh(queryMonth) }
+                                }, writeRecoveryLabel = if (!device.canRead() || (device.writeProblems[e.id]?.uncertain != true && !device.canWrite())) "Calendar permission settings" else null,
+                                photoContext = if (e.reviewRequired && expanded == e.id) ({ PhotoReviewHeader(ai, e) }) else null)
+    }
+
     Box(Modifier.fillMaxSize().background(Page)) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            if (settingsOpen) PhotoModelSettingsPage(ai) { settingsOpen = false } else {
             TopBar(sourcesOpen, sourceList.filter { it.id in book.selected }.map { sourceColor(it) }, !sourcesOpen &&
                 (list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 || (!eventView && (day != today || month != YearMonth.from(today)))), today,
                 search = { searching = !searching }, searching = searching, view = view, selectView = { next ->
@@ -207,7 +289,7 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                 LazyColumn(Modifier.fillMaxSize().semantics { contentDescription = "Calendar page" }, state = list,
                     contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!eventView && !searching) item(key = "calendar", contentType = "calendar") {
-                        MonthCard(month, day, today, events.filter { it.source in book.selected }, colors,
+                        MonthCard(month, day, today, events.filter { !it.reviewRequired && it.source in book.selected }, colors,
                             lanes = if (view == CalendarView.MONTH_COMPACT) 0 else if (oneWeek || view == CalendarView.WEEK) 4 else fit,
                             weekOnly = oneWeek || view == CalendarView.WEEK, weekView = view == CalendarView.WEEK,
                             weekHeight = weekHeight, openEvent = { event, date ->
@@ -230,7 +312,8 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                                     Modifier.padding(top = 6.dp), style = Small, color = Quiet)
                                 if (hasDeviceCalendars) Text(if (coveringRead) "Device coverage read successfully." else "Device coverage incomplete; results include only previously read events and drafts.", style = Small, color = Quiet)
                             }
-                        } else if (eventView) UpcomingHeader { add(today) } else DayHeader(day, today) { add() }
+                        } else if (eventView) UpcomingHeader({ add(today) }) { PhotoEventAction(ai, newEventDestination(book, sourceList).source, sourceList) { settingsOpen = true } }
+                        else DayHeader(day, today, { add() }) { PhotoEventAction(ai, newEventDestination(book, sourceList).source, sourceList) { settingsOpen = true } }
                         deviceStatus?.let { status ->
                             Column(Modifier.padding(horizontal = 20.dp)) {
                                 Text(status, style = Small, color = Quiet)
@@ -240,56 +323,18 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                             }
                         }
                     }
-                    if (lines.isEmpty()) item(key = "empty") {
+                    item(key = "photo-reading") { PhotoReadPanel(ai, sourceList) { settingsOpen = true } }
+                    items(reviews, key = { "photo-${it.id}" }, contentType = { "photo-review" }) { event ->
+                        renderEvent(event, parseDate(event.startDate) ?: day, Modifier.animateItem())
+                    }
+                    if (lines.isEmpty() && reviews.isEmpty()) item(key = "empty") {
                         Text(if (book.selected.isEmpty()) "Choose calendars to show." else if (searching) "No matches in this date range and selected calendars" else if (deviceStatus != null) "No local or previously read events here" else if (eventView) "No upcoming events in the searched dates" else "No events", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = Body, color = Quiet)
                     }
                     items(lines, key = { it.key }, contentType = { if (it is AgendaLine.Date) "date" else "event" }) { line ->
                         if (line is AgendaLine.Date) UpcomingDate(line.day, today)
                         else if (line is AgendaLine.Event) {
                             val e = line.event
-                            val source = sourceList.firstOrNull { it.id == e.source }; val pending = book.drafts.any { it.id == e.id }
-                            EventRow(e, source, expanded == e.id, focusNew && expanded == e.id, { focusNew = false }, {
-                                expanded = if (expanded == e.id) "" else e.id
-                                reveal = e.id.takeIf { expanded == it }
-                            }, sourceList, today,
-                                modifier = Modifier.animateItem(),
-                                edit = { next -> history.record(e, next, android.os.SystemClock.uptimeMillis()); historyVersion++; store.edit(next) },
-                                changeSource = { s -> store.change { it.copy(destination = s) }; store.edit(e.copy(source = s)) },
-                                remove = {
-                                    if (e.source == "local" || e.providerId == null) removeLocal(e)
-                                    else device.write(e, true, queryMonth) { saved -> store.change { it.acceptWritten(e, saved, true) }; if (expanded == e.id) expanded = ""; notice = "Event deleted in Android Calendar Provider. Account sync is managed by Android." }
-                                },
-                                pending = pending, busy = device.writing || device.writeProblems[e.id]?.uncertain == true,
-                                apply = {
-                                    if (!device.canWrite()) { device.permissionProblem(e); request() }
-                                    else device.write(e, month = queryMonth) { saved ->
-                                        store.change { it.acceptWritten(e, saved) }
-                                        if (expanded == e.id) expanded = store.book.drafts.firstOrNull { it.providerId == saved.providerId }?.id ?: ""
-                                        notice = "Submitted version saved to Android Calendar Provider. Any newer edits remain unsent. Account sync is managed by Android."
-                                    }
-                                },
-                                discard = { val original = originals[e.id]; store.change { it.copy(drafts = it.drafts.filterNot { d -> d.id == e.id }) }; if (original == null) expanded = "" },
-                                systemEdit = {
-                                    try {
-                                        activity.startActivity(Intent(Intent.ACTION_EDIT, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, e.providerId!!))
-                                            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, e.instanceBegin ?: 0).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, e.bounds().second))
-                                    } catch (ex: Exception) { notice = "No system calendar editor is available. Install or enable a calendar app to edit recurring events." }
-                                },
-                                addAnother = { add(line.day) }, reveal = reveal == e.id, revealed = { if (reveal == e.id) reveal = null },
-                                undoEdit = if (e.source == "local" && historyVersion >= 0 && history.canUndo(e.id)) ({ history.undo(e.id)?.let(store::edit); historyVersion++ }) else null,
-                                copyEvent = if (e.source == "local" && e.providerId == null && !e.recurring) ({
-                                    val copy = e.localCopy(); store.edit(copy); expanded = copy.id; focusNew = true; reveal = copy.id
-                                }) else null,
-                                writeProblem = device.writeProblems[e.id], recoverWrite = {
-                                    val problem = device.writeProblems[e.id]
-                                    if (!device.canRead() || (problem?.uncertain != true && !device.canWrite()))
-                                        activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}")))
-                                    else if (problem?.uncertain == true) device.reconcile(e.id, queryMonth) { saved ->
-                                        store.change { it.acceptWritten(problem.event, saved, problem.delete) }
-                                        if (expanded == e.id) expanded = store.book.drafts.firstOrNull { it.providerId == saved.providerId }?.id ?: ""
-                                        notice = "Checked Android Calendar Provider: the submitted change is present. Newer edits remain unsent."
-                                    } else { sourcesOpen = true; device.refresh(queryMonth) }
-                                }, writeRecoveryLabel = if (!device.canRead() || (device.writeProblems[e.id]?.uncertain != true && !device.canWrite())) "Calendar permission settings" else null)
+                            renderEvent(e, line.day, Modifier.animateItem())
                         }
                     }
                     if (!searching && eventView && device.permission && device.sources.any { it.id in book.selected } && book.selected.isNotEmpty()) item(key = "later") {
@@ -304,6 +349,7 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                 }
             }
         }
+            }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
     }
 }
@@ -575,9 +621,10 @@ fun Modifier.weekSwipe(day: LocalDate, move: (LocalDate) -> Unit): Modifier = po
 
 // ---- Day ----------------------------------------------------------------------------------------------------
 
-@Composable private fun UpcomingHeader(add: () -> Unit) {
+@Composable private fun UpcomingHeader(add: () -> Unit, photo: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Upcoming", Modifier.weight(1f).semantics { heading() }, style = TextStyle(fontFamily = Round, fontWeight = FontWeight.SemiBold, fontSize = 26.sp, color = Ink))
+        photo()
         Button(onClick = add, colors = ButtonDefaults.buttonColors(containerColor = Sun, contentColor = Ink), contentPadding = PaddingValues(horizontal = 20.dp),
             modifier = Modifier.heightIn(min = 48.dp)) { Text("+ Event", style = Body.copy(fontWeight = FontWeight.SemiBold)) }
     }
@@ -589,13 +636,14 @@ fun Modifier.weekSwipe(day: LocalDate, move: (LocalDate) -> Unit): Modifier = po
         style = Body.copy(fontWeight = FontWeight.SemiBold), color = if (day == today) SkyDeep else Ink)
 }
 
-@Composable fun DayHeader(day: LocalDate, today: LocalDate, add: () -> Unit) {
+@Composable fun DayHeader(day: LocalDate, today: LocalDate, add: () -> Unit, photo: @Composable () -> Unit = {}) {
     val relative = when (day) { today -> "Today, "; today.plusDays(1) -> "Tomorrow, "; today.minusDays(1) -> "Yesterday, "; else -> "" }
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(relative + day.format(weekdayName), style = Body.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), color = if (day == today) SkyDeep else Quiet)
             Text(day.format(dayMonthName) + if (day.year != today.year) " " + day.year else "", style = TextStyle(fontFamily = Round, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, color = Ink))
         }
+        photo()
         Button(onClick = add, colors = ButtonDefaults.buttonColors(containerColor = Sun, contentColor = Ink), contentPadding = PaddingValues(horizontal = 20.dp),
             modifier = Modifier.heightIn(min = 48.dp)) { Text("+ Event", style = Body.copy(fontWeight = FontWeight.SemiBold)) }
     }
