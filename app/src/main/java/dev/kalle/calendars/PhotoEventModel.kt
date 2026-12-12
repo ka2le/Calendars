@@ -89,7 +89,7 @@ internal class PhotoEventModel(application: Application): AndroidViewModel(appli
         return true
     }
     fun pickerCancelled() { picking=false;lease?.cancel();stop() }
-    fun cameraFailed(detail: String) { pickerCancelled();mutable.update { it.copy(error="Camera could not open. $detail",modelAccessProblem=false) } }
+    fun cameraFailed(detail: String) { pickerCancelled();mutable.update { it.copy(error=(if (AppLanguage.swedish) "Det gick inte att öppna kameran. $detail" else "Camera could not open. $detail"),modelAccessProblem=false) } }
     fun imagePicked(uri: Uri) {
         picking=false;lease?.cancel()
         read?.cancel()
@@ -140,7 +140,7 @@ internal class PhotoEventModel(application: Application): AndroidViewModel(appli
                     Content.Text("Extract the appointment in this image using the required event JSON schema.")))))
                 currentCoroutineContext().ensureActive()
                 val raw=response.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
-                require(raw.length<=32_000) { "The model reply is too long. Try reading this photo again." }
+                require(raw.length<=32_000) { uiText("The model reply is too long. Try reading this photo again.", "Modellens svar är för långt. Försök läsa fotot igen.") }
                 File(photosDirectory,"${file.name}.reply.txt").writeText(raw)
                 val draft=PhotoEventJson.parse(raw,target,ZoneId.systemDefault().id,file.name)
                 currentCoroutineContext().ensureActive()
@@ -187,7 +187,7 @@ internal class PhotoEventModel(application: Application): AndroidViewModel(appli
         val file=File(photosDirectory,"${UUID.randomUUID()}.jpg")
         try {
             currentCoroutineContext().ensureActive()
-            file.outputStream().use { check(opaque.compress(Bitmap.CompressFormat.JPEG,94,it)) { "Cannot prepare this image." } }
+            file.outputStream().use { check(opaque.compress(Bitmap.CompressFormat.JPEG,94,it)) { uiText("Cannot prepare this image.", "Det går inte att förbereda bilden.") } }
             if(uri.authority=="${context.packageName}.photos") context.contentResolver.delete(uri,null,null)
             return file
         } catch(t: Throwable) { file.delete();throw t } finally { if(opaque!==bitmap) opaque.recycle();bitmap.recycle() }
@@ -229,9 +229,9 @@ internal class PhotoEventModel(application: Application): AndroidViewModel(appli
         val access=preparing && (cause is SecurityException || cause is java.io.FileNotFoundException || cause.message.orEmpty().contains("Choose",true) || cause.message.orEmpty().contains("prompt",true))
         mutable.update { it.copy(preparing=false,status="",modelAccessProblem=access,
             error=when {
-                cause is LinkageError -> "The image-model runtime is unavailable on this device. ${cause.message}"
-                preparing -> "Image model could not prepare. ${cause.message}"
-                else -> "Photo could not be read. ${cause.message}"
+                cause is LinkageError -> (if (AppLanguage.swedish) "Bildmodellen kan inte köras på den här enheten. ${cause.message?.let(::retainedMessage)}" else "The image-model runtime is unavailable on this device. ${cause.message}")
+                preparing -> (if (AppLanguage.swedish) "Det gick inte att förbereda bildmodellen. ${cause.message?.let(::retainedMessage)}" else "Image model could not prepare. ${cause.message}")
+                else -> (if (AppLanguage.swedish) "Det gick inte att läsa fotot. ${cause.message?.let(::retainedMessage)}" else "Photo could not be read. ${cause.message}")
             }) }
     }
     override fun onCleared() {

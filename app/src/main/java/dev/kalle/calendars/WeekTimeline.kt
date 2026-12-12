@@ -10,7 +10,7 @@ data class WeekAppointment(val event: EventDraft, val day: Int, val start: Int, 
 
 fun weekAppointments(monday: LocalDate, events: List<EventDraft>, zone: ZoneId = ZoneId.systemDefault()): List<WeekAppointment> {
     val segments = events.filterNot { it.allDay }.flatMap { e ->
-        val bounds = runCatching { e.copy(title = e.title.ifBlank { "Untitled" }).bounds() }.getOrNull()
+        val bounds = runCatching { e.copy(title = e.title.ifBlank { uiText("Untitled", "Utan titel") }).bounds() }.getOrNull()
             ?: return@flatMap emptyList()
         (0..6).mapNotNull { day ->
             val date = monday.plusDays(day.toLong())

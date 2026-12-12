@@ -2,8 +2,10 @@ package dev.kalle.calendars
 
 import java.time.LocalDate
 
-enum class CalendarView(val label: String) {
-    MONTH_EXPANDED("Month expanded"), MONTH_COMPACT("Month compact"), WEEK("Week view"), EVENTS("Event view");
+enum class CalendarView(private val english: String, private val svenska: String) {
+    MONTH_EXPANDED("Month expanded", "Månad, utökad"), MONTH_COMPACT("Month compact", "Månad, kompakt"), WEEK("Week view", "Vecka"), EVENTS("Event view", "Händelser");
+
+    val label: String get() = uiText(english, svenska)
 
     companion object {
         fun restored(value: String?, titles: Boolean) = entries.firstOrNull { it.name == value }

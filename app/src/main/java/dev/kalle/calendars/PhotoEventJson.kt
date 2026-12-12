@@ -9,7 +9,7 @@ import java.time.ZoneId
 /** Recover presentation, validate extracted values, then apply the user's missing-time defaults. */
 internal object PhotoEventJson {
     fun parse(raw: String, source: String, zone: String, photo: String): EventDraft {
-        require(raw.length <= 32_000) { "The model reply is too long. Try reading the photo again." }
+        require(raw.length <= 32_000) { uiText("The model reply is too long. Try reading the photo again.", "Modellens svar är för långt. Försök läsa fotot igen.") }
         var body = raw.substringAfterLast("</think>").trim().trimStart('\uFEFF')
         val starts = body.indices.filter { body[it] == '{' }.take(24)
         val objects = starts.mapNotNull { start ->
@@ -18,9 +18,9 @@ internal object PhotoEventJson {
                 ?: runCatching { JSONObject(typographicQuotes(candidate)) }.getOrNull()
         }
         val root = objects.firstOrNull { it.has("event") || it.has("events") || it.has("title") || it.has("start_date") || it.has("startDate") || it.has("start") }
-            ?: error("The model did not return an event object. Your photo is kept; try reading it again.")
+            ?: error(uiText("The model did not return an event object. Your photo is kept; try reading it again.", "Modellen returnerade ingen händelse. Fotot finns kvar. Försök läsa det igen."))
         val wrapped = root.opt("events") as? JSONArray
-        require(wrapped == null || wrapped.length() == 1) { "The photo contains more than one event. Use a photo of one appointment at a time." }
+        require(wrapped == null || wrapped.length() == 1) { uiText("The photo contains more than one event. Use a photo of one appointment at a time.", "Fotot innehåller flera händelser. Använd ett foto med ett besök i taget.") }
         val event = root.optJSONObject("event") ?: wrapped?.optJSONObject(0) ?: root
         fun text(vararg keys: String): String = keys.firstNotNullOfOrNull { key ->
             if (!event.has(key) || event.isNull(key)) null else event.opt(key)?.takeIf { it is String || it is Number }?.toString()?.trim()?.takeUnless { it.equals("null", true) }
@@ -81,7 +81,7 @@ internal object PhotoEventJson {
         val concerns = event.optJSONArray("uncertainties") ?: root.optJSONArray("uncertainties")
         if (concerns != null) repeat(minOf(concerns.length(), 12)) { i -> concerns.optString(i).takeIf { it.isNotBlank() && it != "null" }?.let(warnings::add) }
         val title = text("title", "summary", "name").take(500)
-        require(title.isNotBlank() || startDate.isNotBlank() || startTime.isNotBlank() || text("location").isNotBlank()) { "No appointment details were found in the photo. Try a clearer photo." }
+        require(title.isNotBlank() || startDate.isNotBlank() || startTime.isNotBlank() || text("location").isNotBlank()) { uiText("No appointment details were found in the photo. Try a clearer photo.", "Inga uppgifter om besöket hittades i fotot. Prova med ett tydligare foto.") }
         return EventDraft(source=source,title=title,startDate=startDate,endDate=endDate,startTime=startTime,endTime=endTime,
             allDay=allDay,zone=validZone ?: zone,location=text("location", "venue").take(2000),notes=text("notes", "description").take(6000),
             reviewRequired=true,photo=photo,photoWarnings=warnings.distinct().joinToString("\n"))
@@ -109,3 +109,4 @@ internal object PhotoEventJson {
     }
     private fun typographicQuotes(value: String): String = value.replace('“','"').replace('”','"').replace('„','"').replace('‘','\'').replace('’','\'')
 }
+

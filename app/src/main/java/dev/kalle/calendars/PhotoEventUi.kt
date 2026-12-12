@@ -116,9 +116,9 @@ import kotlin.math.sin
         else { uri?.let { runCatching { context.contentResolver.delete(it,null,null) } };ai.pickerCancelled() }
     }
     Box {
-        PhotoIconButton("Event from photo","camera",!read.reading) { menu=true }
+        PhotoIconButton(uiText("Event from photo", "Händelse från foto"),"camera",!read.reading) { menu=true }
         DropdownMenu(menu,{ menu=false },modifier=Modifier.widthIn(max=320.dp)) {
-            DropdownMenuItem(text={ Text("Take photo",style=Body) },leadingIcon={ PhotoIcon("camera") },onClick={
+            DropdownMenuItem(text={ Text(uiText("Take photo", "Ta foto"),style=Body) },leadingIcon={ PhotoIcon("camera") },onClick={
                 menu=false
                 if(!ai.beginSelection(source,calendarEmail)) settings() else try {
                     val directory=File(context.cacheDir,"camera").apply { mkdirs() }
@@ -127,15 +127,15 @@ import kotlin.math.sin
                     cameraUri=uri.toString();camera.launch(uri)
                 } catch(e: Exception) { ai.cameraFailed(e.message.orEmpty()) }
             })
-            DropdownMenuItem(text={ Text("Recent images",style=Body) },leadingIcon={ PhotoIcon("image") },onClick={
+            DropdownMenuItem(text={ Text(uiText("Recent images", "Senaste bilderna"),style=Body) },leadingIcon={ PhotoIcon("image") },onClick={
                 menu=false
                 if(!ai.beginSelection(source,calendarEmail)) settings() else try { images.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                 catch(e: Exception) { ai.cameraFailed(e.message.orEmpty()) }
             })
             HorizontalDivider(Modifier.padding(vertical=4.dp),color=Quiet.copy(alpha=.15f))
-            DropdownMenuItem(text={ Text(models.model?.name?.removeSuffix(".litertlm") ?: "Choose image model",style=Small,color=Ink,
+            DropdownMenuItem(text={ Text(models.model?.name?.removeSuffix(".litertlm") ?: uiText("Choose image model", "Välj bildmodell"),style=Small,color=Ink,
                 maxLines=2,overflow=TextOverflow.Ellipsis) },trailingIcon={ PhotoIcon("settings") },
-                modifier=Modifier.semantics { contentDescription="Image model: ${models.model?.name ?: "not selected"}. Configure image model" },
+                modifier=Modifier.semantics { contentDescription=(if (AppLanguage.swedish) "Bildmodell: ${models.model?.name ?: "ingen vald"}. Konfigurera bildmodell" else "Image model: ${models.model?.name ?: "not selected"}. Configure image model") },
                 onClick={ menu=false;settings() })
         }
     }
@@ -155,24 +155,28 @@ import kotlin.math.sin
     val file=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if(uri!=null) ai.models.import(uri) }
     val openSource: ()->Unit={
         try { context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(PhotoModels.MODEL_PAGE))) }
-        catch(e: Exception) { linkError="Could not open the model source. ${e.message}" }
+        catch(e: Exception) { linkError=(if (AppLanguage.swedish) "Det gick inte att öppna modellkällan. ${e.message}" else "Could not open the model source. ${e.message}") }
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
-            PhotoIconButton("Back to calendar","back",onClick=close)
-            Text("Image model",Modifier.weight(1f),style=Body.copy(fontWeight=FontWeight.SemiBold),color=Ink)
-            PhotoIconButton("Choose model file","file",!state.busy) { file.launch(arrayOf("*/*")) }
+            PhotoIconButton(uiText("Back to calendar", "Tillbaka till kalendern"),"back",onClick=close)
+            Text(uiText("Image model", "Bildmodell"),Modifier.weight(1f),style=Body.copy(fontWeight=FontWeight.SemiBold),color=Ink)
+            PhotoIconButton(uiText("Choose model file", "Välj modellfil"),"file",!state.busy) { file.launch(arrayOf("*/*")) }
         }
         LazyColumn(Modifier.weight(1f).imePadding(),contentPadding=PaddingValues(horizontal=20.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             item {
                 Row(verticalAlignment=Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).clickable(enabled=!state.busy,role=Role.Button,onClickLabel="Choose model folder") {
+                    Row(Modifier.weight(1f).clickable(enabled=!state.busy,role=Role.Button,onClickLabel=uiText("Choose model folder", "Välj modellmapp")) {
                         downloadAfterFolder=false;folder.launch(state.folder?.let(Uri::parse))
-                    }.heightIn(min=56.dp).padding(horizontal=12.dp,vertical=10.dp).semantics { contentDescription="Model folder" },verticalAlignment=Alignment.CenterVertically) {
+                    }.heightIn(min=56.dp).padding(horizontal=12.dp,vertical=10.dp).semantics { contentDescription=uiText("Model folder", "Modellmapp") },verticalAlignment=Alignment.CenterVertically) {
                         PhotoIcon("folder");Spacer(Modifier.width(12.dp))
-                        Text(if(state.folder!=null) state.folderName else "Model folder",style=Body,color=Ink,overflow=TextOverflow.Ellipsis,maxLines=2)
+                        Text(if(state.folder!=null) {
+                            if (state.folderName=="Internal storage" && runCatching { android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(state.folder)).endsWith(':') }.getOrDefault(false))
+                                uiText("Internal storage", "Intern lagring")
+                            else state.folderName
+                        } else uiText("Model folder", "Modellmapp"),style=Body,color=Ink,overflow=TextOverflow.Ellipsis,maxLines=2)
                     }
-                    if(state.folder!=null) PhotoIconButton("Refresh model folder","refresh",!state.busy) { ai.models.refresh() }
+                    if(state.folder!=null) PhotoIconButton(uiText("Refresh model folder", "Uppdatera modellmappen"),"refresh",!state.busy) { ai.models.refresh() }
                 }
             }
             items(state.files,key={ it.uri }) { model ->
@@ -181,49 +185,53 @@ import kotlin.math.sin
                     .heightIn(min=56.dp).padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
                     Text(model.name.removeSuffix(".litertlm"),Modifier.weight(1f),style=Body,color=Ink)
                     if(state.selected==model.uri) { Spacer(Modifier.width(8.dp));PhotoIcon("check",SkyDeep) }
-                    if(model.name==PhotoModels.DEFAULT_NAME && state.selected==model.uri) PhotoIconButton("Model source","external",onClick=openSource)
+                    if(model.name==PhotoModels.DEFAULT_NAME && state.selected==model.uri) PhotoIconButton(uiText("Model source", "Modellkälla"),"external",onClick=openSource)
                 }
             }
             item {
-                if(state.error!=null) Text(state.error!!,style=Small,color=Berry,modifier=Modifier.padding(vertical=8.dp))
+                if(state.error!=null) Text(retainedMessage(state.error!!),style=Small,color=Berry,modifier=Modifier.padding(vertical=8.dp))
                 if(state.busy) {
                     Row(verticalAlignment=Alignment.CenterVertically) {
-                        Text(if(state.downloading) "Downloading Gemma 4 E4B…" else "Checking model files…",Modifier.weight(1f),style=Small,color=Ink)
-                        PhotoIconButton("Cancel model operation","close",onClick=ai.models::cancel)
+                        Text(if(state.downloading) uiText("Downloading Gemma 4 E4B…", "Hämtar Gemma 4 E4B…") else uiText("Checking model files…", "Kontrollerar modellfilerna…"),Modifier.weight(1f),style=Small,color=Ink)
+                        PhotoIconButton(uiText("Cancel model operation", "Avbryt modellåtgärden"),"close",onClick=ai.models::cancel)
                     }
                     state.progress?.let { LinearProgressIndicator(progress={ it },modifier=Modifier.fillMaxWidth().padding(vertical=10.dp)) }
                 } else if(state.files.none { it.name==PhotoModels.DEFAULT_NAME }) {
-                    Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClickLabel="Download Gemma 4 E4B") {
+                    Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClickLabel=uiText("Download Gemma 4 E4B", "Hämta Gemma 4 E4B")) {
                         if(state.folder==null) { downloadAfterFolder=true;folder.launch(null) } else ai.models.download()
                     }.heightIn(min=64.dp).padding(start=12.dp),verticalAlignment=Alignment.CenterVertically) {
                         PhotoIcon("download");Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) { Text("Gemma 4 E4B",style=Body,color=Ink);Text("3.25 GB",style=Small,color=Quiet) }
-                        PhotoIconButton("Model source","external",onClick=openSource)
+                        Column(Modifier.weight(1f)) { Text("Gemma 4 E4B",style=Body,color=Ink);Text(uiText("3.25 GB", "3,25 GB"),style=Small,color=Quiet) }
+                        PhotoIconButton(uiText("Model source", "Modellkälla"),"external",onClick=openSource)
                     }
                 }
                 linkError?.let { Text(it,style=Small,color=Berry) }
             }
             item(key="photo-prompt") {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).clickable(role=Role.Button,onClickLabel=if(promptOpen) "Collapse prompt" else "Edit photo prompt") {
+                    Row(Modifier.weight(1f).clickable(role=Role.Button,onClickLabel=if(promptOpen) uiText("Collapse prompt", "Dölj instruktionen") else uiText("Edit photo prompt", "Redigera fotoinstruktion")) {
                         promptOpen=!promptOpen
                     }.heightIn(min=48.dp).padding(horizontal=12.dp).semantics {
-                        contentDescription="Photo prompt";stateDescription=if(promptOpen) "Expanded" else "Collapsed"
+                        contentDescription=uiText("Photo prompt", "Fotoinstruktion");stateDescription=if(promptOpen) uiText("Expanded", "Utökad") else uiText("Collapsed", "Minimerad")
                     },verticalAlignment=Alignment.CenterVertically) {
-                        Text("Prompt",Modifier.weight(1f),style=Body,color=Ink)
+                        Text(uiText("Prompt", "Instruktion"),Modifier.weight(1f),style=Body,color=Ink)
                         PhotoIcon(if(promptOpen) "collapse" else "expand")
                     }
-                    if(prompt!=defaultPhotoPrompt) PhotoIconButton("Restore app default prompt","refresh",onClick=ai::restoreDefaultPrompt)
+                    if(prompt!=defaultPhotoPrompt) PhotoIconButton(uiText("Restore app default prompt", "Återställ standardinstruktionen"),"refresh",onClick=ai::restoreDefaultPrompt)
                 }
                 if(promptOpen) {
                     BasicTextField(prompt,ai::editPrompt,Modifier.fillMaxWidth().clip(ChipShape).background(Mist)
-                        .semantics { contentDescription="Photo extraction prompt" },
+                        .semantics { contentDescription=uiText("Photo extraction prompt", "Instruktion för fototolkning") },
                         textStyle=Body.copy(color=Ink),cursorBrush=SolidColor(SkyDeep),minLines=5,maxLines=10,
                         keyboardOptions=KeyboardOptions(capitalization=KeyboardCapitalization.Sentences),
                         decorationBox={ inner -> Box(Modifier.padding(12.dp)) { inner() } })
-                    Text(if(prompt.isBlank()) "Enter a prompt or restore app default." else "Calendar email, date and time zone are added automatically.",
+                    Text(if(prompt.isBlank()) uiText("Enter a prompt or restore app default.", "Ange en instruktion eller återställ standardinstruktionen.") else uiText("Calendar email, date and time zone are added automatically.", "Kalenderns e-postadress, datum och tidszon läggs till automatiskt."),
                         style=Small,color=if(prompt.isBlank()) Berry else Quiet,modifier=Modifier.padding(horizontal=12.dp,vertical=8.dp))
                 }
+            }
+            item(key = "app-language") {
+                HorizontalDivider(color = Quiet.copy(alpha = .15f))
+                LanguageSetting()
             }
         }
     }
@@ -235,16 +243,16 @@ import kotlin.math.sin
     Column(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=4.dp)) {
         PhotoWithContext(ai,state.photo) {
             Column(Modifier.weight(1f)) {
-                state.error?.let { Text(it,style=Small,color=Berry) }
-                if(state.error==null && state.status.isNotBlank()) Text(state.status,style=Small,color=Ink)
+                state.error?.let { Text(retainedMessage(it),style=Small,color=Berry) }
+                if(state.error==null && state.status.isNotBlank()) Text(retainedMessage(state.status),style=Small,color=Ink)
             }
             if(state.preparing || state.reading) {
                 CircularProgressIndicator(Modifier.padding(horizontal=8.dp).size(20.dp),strokeWidth=2.dp)
-                PhotoIconButton("Cancel reading photo","close",onClick=ai::stop)
+                PhotoIconButton(uiText("Cancel reading photo", "Avbryt fototolkning"),"close",onClick=ai::stop)
             } else {
-                if(state.modelAccessProblem) PhotoIconButton("Choose image model","settings",onClick=settings)
-                else if(state.photo!=null) PhotoIconButton("Read photo","refresh") { ai.retry(sources) }
-                PhotoIconButton("Discard photo","close",onClick=ai::discardPhoto)
+                if(state.modelAccessProblem) PhotoIconButton(uiText("Choose image model", "Välj bildmodell"),"settings",onClick=settings)
+                else if(state.photo!=null) PhotoIconButton(uiText("Read photo", "Läs foto"),"refresh") { ai.retry(sources) }
+                PhotoIconButton(uiText("Discard photo", "Ta bort foto"),"close",onClick=ai::discardPhoto)
             }
         }
     }
@@ -253,7 +261,7 @@ import kotlin.math.sin
 @Composable internal fun PhotoReviewHeader(ai: PhotoEventModel,event: EventDraft) {
     Column(Modifier.fillMaxWidth().padding(start=14.dp,end=14.dp,top=12.dp,bottom=4.dp)) {
         PhotoWithContext(ai,event.photo) {
-            Text("Review photo",Modifier.weight(1f),style=Small.copy(fontWeight=FontWeight.SemiBold),color=Ink)
+            Text(uiText("Review photo", "Granska foto"),Modifier.weight(1f),style=Small.copy(fontWeight=FontWeight.SemiBold),color=Ink)
         }
         // Required fields already explain their next action in the inline editor. Keep the
         // source's other uncertainties here, rather than repeating the same missing time twice.
@@ -262,7 +270,7 @@ import kotlin.math.sin
             it.startsWith("Choose the appointment start time") ||
             it.startsWith("The letter did not give an end time")
         }
-        warnings.filter(String::isNotBlank).forEach { Text(it,style=Small,color=Quiet,modifier=Modifier.padding(top=4.dp)) }
+        warnings.filter(String::isNotBlank).forEach { Text(photoWarningLabel(it),style=Small,color=Quiet,modifier=Modifier.padding(top=4.dp)) }
     }
 }
 
@@ -274,11 +282,11 @@ import kotlin.math.sin
     // the image's lifetime rather than recycling pixels still queued for drawing.
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            if(bitmap!=null) Image(bitmap.asImageBitmap(),if(expanded) "Collapse source photo" else "Expand source photo",
-                Modifier.padding(end=12.dp).size(56.dp).clickable(role=Role.Button,onClickLabel=if(expanded) "Collapse source photo" else "Expand source photo") { expanded=!expanded },contentScale=ContentScale.Fit)
+            if(bitmap!=null) Image(bitmap.asImageBitmap(),if(expanded) uiText("Collapse source photo", "Förminska originalfotot") else uiText("Expand source photo", "Förstora originalfotot"),
+                Modifier.padding(end=12.dp).size(56.dp).clickable(role=Role.Button,onClickLabel=if(expanded) uiText("Collapse source photo", "Förminska originalfotot") else uiText("Expand source photo", "Förstora originalfotot")) { expanded=!expanded },contentScale=ContentScale.Fit)
             content()
         }
-        if(expanded && bitmap!=null) Image(bitmap.asImageBitmap(),"Collapse source photo",
-            Modifier.padding(top=8.dp).fillMaxWidth().heightIn(max=360.dp).clickable(role=Role.Button,onClickLabel="Collapse source photo") { expanded=false },contentScale=ContentScale.Fit)
+        if(expanded && bitmap!=null) Image(bitmap.asImageBitmap(),uiText("Collapse source photo", "Förminska originalfotot"),
+            Modifier.padding(top=8.dp).fillMaxWidth().heightIn(max=360.dp).clickable(role=Role.Button,onClickLabel=uiText("Collapse source photo", "Förminska originalfotot")) { expanded=false },contentScale=ContentScale.Fit)
     }
 }

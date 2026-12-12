@@ -8,7 +8,6 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-import java.util.Locale
 
 /** Reads what people type for a time: 9, 930, 0930, 9:30, 9.30 and 14:30 all work. Returns HH:mm or null. */
 fun normalizeTime(raw: String): String? {
@@ -92,7 +91,7 @@ fun EventDraft.withLength(minutes: Long): EventDraft {
 fun EventDraft.lengthLabel(): String? {
     val s = parseDate(startDate) ?: return null
     val e = parseDate(endDate) ?: return null
-    if (allDay) return (ChronoUnit.DAYS.between(s, e) + 1).takeIf { it > 1 }?.let { "$it days" }
+    if (allDay) return (ChronoUnit.DAYS.between(s, e) + 1).takeIf { it > 1 }?.let { (if (AppLanguage.swedish) "$it dagar" else "$it days") }
     val minutes = lengthMinutes() ?: return null
     val parts = listOfNotNull((minutes / 1440).takeIf { it > 0 }?.let { "$it d" }, (minutes % 1440 / 60).takeIf { it > 0 }?.let { "$it h" },
         (minutes % 60).takeIf { it > 0 }?.let { "$it min" })
@@ -107,8 +106,8 @@ fun newEvent(source: String, day: LocalDate, now: LocalDateTime = LocalDateTime.
         startTime = start.toLocalTime().format(timeFormat), endTime = end.toLocalTime().format(timeFormat))
 }
 
-private val dayMonth = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
-private val dayMonthYear = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.UK)
+private val dayMonth get() = DateTimeFormatter.ofPattern("EEE d MMM", AppLanguage.locale)
+private val dayMonthYear get() = DateTimeFormatter.ofPattern("EEE d MMM yyyy", AppLanguage.locale)
 /** "Tue 1 Dec", with the year only when it isn't this one. */
 fun friendlyDate(d: LocalDate, today: LocalDate): String = d.format(if (d.year == today.year) dayMonth else dayMonthYear)
-val longDate: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.UK)
+val longDate: DateTimeFormatter get() = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", AppLanguage.locale)

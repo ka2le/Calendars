@@ -28,11 +28,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLanguage.load(this)
         val clear = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(clear, clear), navigationBarStyle = SystemBarStyle.light(clear, clear))
         store = Store(this); device = DeviceCalendars(this); watch()
         LauncherIcon.schedule(applicationContext)
-        setContent { CalendarTheme { CalendarApp(this, store, device) } }
+        setContent { LanguageContent { CalendarTheme { CalendarApp(this, store, device) } } }
     }
     override fun onResume() {
         super.onResume(); today = LocalDate.now()

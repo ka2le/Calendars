@@ -38,10 +38,10 @@ import java.time.LocalDate
     val byId = events.associateBy { it.id }
     val fontScale = LocalDensity.current.fontScale
     val allDayRows = allDay.maxOfOrNull { it.lane + 1 } ?: 0
-    Column(Modifier.fillMaxWidth().height(height).semantics { contentDescription = "Week schedule" }) {
+    Column(Modifier.fillMaxWidth().height(height).semantics { contentDescription = uiText("Week schedule", "Veckoschema") }) {
         Row(Modifier.fillMaxWidth().height(42.dp)) {
             Box(Modifier.width(30.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                Text("Wk\n${week(monday)}", Modifier.semantics { contentDescription = "ISO week ${week(monday)}" },
+                Text((if (AppLanguage.swedish) "V.\n${week(monday)}" else "Wk\n${week(monday)}"), Modifier.semantics { contentDescription = (if (AppLanguage.swedish) "ISO-vecka ${week(monday)}" else "ISO week ${week(monday)}") },
                     style = Small.copy(fontSize = 10.sp, lineHeight = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center), color = Quiet)
             }
             repeat(7) { index ->
@@ -49,7 +49,7 @@ import java.time.LocalDate
                 Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp))
                     .background(if (date == day) Color.White else Color.Transparent).clickable { select(date) }
                     .semantics { contentDescription = date.format(longDate); selected = date == day }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(listOf("M", "T", "W", "T", "F", "S", "S")[index], style = Small.copy(fontSize = 10.sp), color = Quiet)
+                    Text(weekdayInitials[index], style = Small.copy(fontSize = 10.sp), color = Quiet)
                     Box(Modifier.size(24.dp).background(if (date == today) Sky else Color.Transparent, CircleShape), contentAlignment = Alignment.Center) {
                         Text(date.dayOfMonth.toString(), style = TextStyle(fontFamily = Round, fontSize = 14.sp, color = if (date == today) Color.White else Ink))
                     }
@@ -70,7 +70,7 @@ import java.time.LocalDate
                     val date = monday.plusDays(index.toLong())
                     Box(Modifier.offset(x = 30.dp + column * index).width(column).fillMaxHeight()
                         .background(if (date == day) Color.White.copy(alpha = .46f) else Color.Transparent)
-                        .clickable(onClickLabel = "Select " + date.format(longDate)) { select(date) })
+                        .clickable(onClickLabel = uiText("Select ", "Välj ") + date.format(longDate)) { select(date) })
                 }
                 Canvas(Modifier.matchParentSize()) {
                     val x0 = 30.dp.toPx(); val width = column.toPx()
@@ -81,7 +81,7 @@ import java.time.LocalDate
                     }
                 }
                 if (allDay.isNotEmpty()) {
-                    Text("All\nday", Modifier.width(30.dp).padding(top = 4.dp), style = Small.copy(fontSize = 10.sp, lineHeight = 12.sp), color = Quiet)
+                    Text(uiText("All\nday", "Hela\ndagen"), Modifier.width(30.dp).padding(top = 4.dp), style = Small.copy(fontSize = 10.sp, lineHeight = 12.sp), color = Quiet)
                     allDay.forEach { placed ->
                         val e = byId[placed.id] ?: return@forEach
                         val date = maxOf(monday, e.dayRange()!!.first)
@@ -89,16 +89,16 @@ import java.time.LocalDate
                         Box(Modifier.offset(x = 30.dp + column * placed.first + 2.dp, y = allDayLane * placed.lane + 2.dp)
                             .size(column * (placed.last - placed.first + 1) - 4.dp, (allDayLane - 4.dp).coerceAtLeast(1.dp))
                             .clip(RoundedCornerShape(5.dp)).background(color)
-                            .clickable(onClickLabel = "Open " + e.title) { open(e, date) }
-                            .semantics { contentDescription = "Week event: ${e.title}, all day" }.padding(horizontal = 3.dp, vertical = 2.dp)) {
-                            Text(e.title.ifBlank { "Untitled" }, style = Small.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium),
+                            .clickable(onClickLabel = uiText("Open ", "Öppna ") + e.title) { open(e, date) }
+                            .semantics { contentDescription = (if (AppLanguage.swedish) "Veckohändelse: ${e.title}, hela dagen" else "Week event: ${e.title}, all day") }.padding(horizontal = 3.dp, vertical = 2.dp)) {
+                            Text(e.title.ifBlank { uiText("Untitled", "Utan titel") }, style = Small.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium),
                                 color = onColor(color), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
                 axis.hours.filter { it == axis.hours.first || it == axis.hours.last ||
                     ((it - axis.hours.first) % labelStep == 0 && axis.hours.last - it >= labelStep) }.forEach { hour ->
-                    Text("%02d".format(hour), Modifier.offset(y = allDayHeight + axis.y(hour * 60).dp).width(28.dp).padding(start = 4.dp),
+                    Text("%02d".format(AppLanguage.locale, hour), Modifier.offset(y = allDayHeight + axis.y(hour * 60).dp).width(28.dp).padding(start = 4.dp),
                         style = TextStyle(fontFamily = Round, fontSize = 10.sp, lineHeight = 12.sp, color = Quiet))
                 }
                 appointments.forEach { appointment ->
@@ -114,13 +114,13 @@ import java.time.LocalDate
                     val date = monday.plusDays(appointment.day.toLong())
                     Column(Modifier.offset(x = 30.dp + column * appointment.day + laneWidth * appointment.column + 1.dp, y = y + 1.dp)
                         .size(laneWidth - 2.dp, (eventHeight - 2.dp).coerceAtLeast(2.dp)).clip(RoundedCornerShape(5.dp)).background(tint(color, .23f))
-                        .clickable(onClickLabel = "Open " + e.title) { open(e, date) }
-                        .semantics { contentDescription = "Week event: ${e.title}, ${date.format(longDate)}, ${appointment.start / 60}:${(appointment.start % 60).toString().padStart(2, '0')}" }
+                        .clickable(onClickLabel = uiText("Open ", "Öppna ") + e.title) { open(e, date) }
+                        .semantics { contentDescription = (if (AppLanguage.swedish) "Veckohändelse: ${e.title}, ${date.format(longDate)}, ${appointment.start / 60}:${(appointment.start % 60).toString().padStart(2, '0')}" else "Week event: ${e.title}, ${date.format(longDate)}, ${appointment.start / 60}:${(appointment.start % 60).toString().padStart(2, '0')}") }
                         .padding(horizontal = if (appointment.columns > 1) 1.dp else 3.dp, vertical = 2.dp)) {
                         val clock = if (appointment.columns > 1) "%02d:\n%02d" else "%02d:%02d"
-                        if (showClock) Text(clock.format(appointment.start / 60, appointment.start % 60), style = Small.copy(fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.SemiBold),
+                        if (showClock) Text(clock.format(AppLanguage.locale, appointment.start / 60, appointment.start % 60), style = Small.copy(fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.SemiBold),
                             color = shade(color), maxLines = if (appointment.columns > 1) 2 else 1, softWrap = false, overflow = TextOverflow.Clip)
-                        if (titleLines > 0) Text(e.title.ifBlank { "Untitled" }, style = Small.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium, hyphens = Hyphens.Auto),
+                        if (titleLines > 0) Text(e.title.ifBlank { uiText("Untitled", "Utan titel") }, style = Small.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium, hyphens = Hyphens.Auto),
                             color = Ink, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
                     }
                 }

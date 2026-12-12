@@ -23,10 +23,10 @@ class DeviceCalendars(private val context:Context){
  fun covers(first:LocalDate,last:LocalDate=first)=permission&&coverage?.let{first>=it.first&&last<=it.last}==true
  fun canRead()=context.checkSelfPermission(Manifest.permission.READ_CALENDAR)==PackageManager.PERMISSION_GRANTED
  fun canWrite()=context.checkSelfPermission(Manifest.permission.WRITE_CALENDAR)==PackageManager.PERMISSION_GRANTED
- fun refresh(month:YearMonth,through:LocalDate?=upcomingThrough){upcomingThrough=through;readJob?.cancel();permission=canRead();if(!permission){sources=emptyList();events=emptyList();coverage=null;reading=false;return};readJob=scope.launch{reading=true;try{val result=withContext(Dispatchers.IO){read(month,through)};sources=result.first;events=result.second;coverage=Days(gridStart(month).minusDays(2),through?:gridStart(month).plusDays(43));error=null}catch(e:CancellationException){throw e}catch(e:Exception){error="Device calendars could not be read: ${e.message}";permission=canRead();if(!permission){sources=emptyList();events=emptyList();coverage=null}}finally{reading=false}}}
+ fun refresh(month:YearMonth,through:LocalDate?=upcomingThrough){upcomingThrough=through;readJob?.cancel();permission=canRead();if(!permission){sources=emptyList();events=emptyList();coverage=null;reading=false;return};readJob=scope.launch{reading=true;try{val result=withContext(Dispatchers.IO){read(month,through)};sources=result.first;events=result.second;coverage=Days(gridStart(month).minusDays(2),through?:gridStart(month).plusDays(43));error=null}catch(e:CancellationException){throw e}catch(e:Exception){error=(if (AppLanguage.swedish) "Det gick inte att läsa enhetens kalendrar. ${e.message}" else "Device calendars could not be read: ${e.message}");permission=canRead();if(!permission){sources=emptyList();events=emptyList();coverage=null}}finally{reading=false}}}
  private fun read(month:YearMonth,through:LocalDate?):Pair<List<Source>,List<EventDraft>>{
   val resolver=context.contentResolver;val sources=mutableListOf<Source>()
-  resolver.query(C.Calendars.CONTENT_URI,arrayOf(C.Calendars._ID,C.Calendars.CALENDAR_DISPLAY_NAME,C.Calendars.ACCOUNT_NAME,C.Calendars.CALENDAR_COLOR,C.Calendars.CALENDAR_ACCESS_LEVEL,C.Calendars.ACCOUNT_TYPE,C.Calendars.IS_PRIMARY),null,null,null)?.use{c->while(c.moveToNext()){sources+=Source(c.getLong(0).toString(),c.getString(1)?:"Calendar",c.getString(2)?:"Device",c.getInt(3),c.getInt(4)>=C.Calendars.CAL_ACCESS_CONTRIBUTOR,c.getString(5)?:"",c.getInt(6)!=0)}}?:error("Calendar provider unavailable")
+  resolver.query(C.Calendars.CONTENT_URI,arrayOf(C.Calendars._ID,C.Calendars.CALENDAR_DISPLAY_NAME,C.Calendars.ACCOUNT_NAME,C.Calendars.CALENDAR_COLOR,C.Calendars.CALENDAR_ACCESS_LEVEL,C.Calendars.ACCOUNT_TYPE,C.Calendars.IS_PRIMARY),null,null,null)?.use{c->while(c.moveToNext()){sources+=Source(c.getLong(0).toString(),c.getString(1)?:uiText("Calendar", "Kalender"),c.getString(2)?:uiText("Device", "Enhet"),c.getInt(3),c.getInt(4)>=C.Calendars.CAL_ACCESS_CONTRIBUTOR,c.getString(5)?:"",c.getInt(6)!=0)}}?:error(uiText("Calendar provider unavailable", "Kalendertjänsten är inte tillgänglig"))
   val start=gridStart(month).minusDays(2).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();val end=(through?.plusDays(1)?:gridStart(month).plusDays(44)).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
   val uri=C.Instances.CONTENT_URI.buildUpon().apply{ContentUris.appendId(this,start);ContentUris.appendId(this,end)}.build();val events=mutableListOf<EventDraft>()
   val projection=arrayOf(C.Instances.EVENT_ID,C.Instances.CALENDAR_ID,C.Instances.TITLE,C.Instances.BEGIN,C.Instances.END,C.Instances.ALL_DAY,C.Instances.EVENT_LOCATION,C.Instances.DESCRIPTION,C.Instances.RRULE,C.Instances.RDATE,C.Instances.ORIGINAL_ID,C.Instances.STATUS)
@@ -34,7 +34,7 @@ class DeviceCalendars(private val context:Context){
    if(c.getInt(11)==C.Events.STATUS_CANCELED)continue
    val eventId=c.getLong(0);val begin=c.getLong(3);val finish=c.getLong(4);val allDay=c.getInt(5)!=0;val z=if(allDay)ZoneOffset.UTC else ZoneId.systemDefault();val a=Instant.ofEpochMilli(begin).atZone(z);val b=Instant.ofEpochMilli(if(allDay)finish-1 else finish).atZone(z)
    events+=EventDraft(id="device-$eventId-$begin",source=c.getLong(1).toString(),providerId=eventId,instanceBegin=begin,recurring=!c.getString(8).isNullOrBlank()||!c.getString(9).isNullOrBlank()||!c.isNull(10),title=c.getString(2)?:"",startDate=a.toLocalDate().format(dateFormat),endDate=b.toLocalDate().format(dateFormat),startTime=a.toLocalTime().format(timeFormat),endTime=b.toLocalTime().format(timeFormat),allDay=allDay,zone=z.id,location=c.getString(6)?:"",notes=c.getString(7)?:"")
-  }}?:error("Calendar instances unavailable")
+  }}?:error(uiText("Calendar instances unavailable", "Kalenderhändelserna är inte tillgängliga"))
   return sources to events
  }
  // Reads never clear these event-owned write outcomes.
@@ -47,7 +47,7 @@ class DeviceCalendars(private val context:Context){
  private fun restoreWrites():Map<String,WriteProblem> = journal.all.mapNotNull { (id,raw) ->
   runCatching { val j=org.json.JSONObject(raw as String); id to WriteProblem(Codec.event(j.getJSONObject("event")),j.getBoolean("delete"),"The previous write was interrupted. Check its outcome before retrying.",true) }.getOrNull()
  }.toMap()
- private fun rememberAttempt(e:EventDraft,delete:Boolean) { check(journal.edit().putString(e.id,org.json.JSONObject().put("event",Codec.event(e)).put("delete",delete).toString()).commit()) {"Could not record calendar write"} }
+ private fun rememberAttempt(e:EventDraft,delete:Boolean) { check(journal.edit().putString(e.id,org.json.JSONObject().put("event",Codec.event(e)).put("delete",delete).toString()).commit()) {uiText("Could not record calendar write", "Det gick inte att registrera kalenderändringen")} }
  private fun clearAttempt(id:String) { journal.edit().remove(id).commit();writeProblems=writeProblems-id }
  fun write(e:EventDraft,delete:Boolean=false,month:YearMonth,done:(EventDraft)->Unit){
   if(writing || writeProblems[e.id]?.uncertain==true)return
@@ -56,27 +56,27 @@ class DeviceCalendars(private val context:Context){
    var attempted=false
    try{
     val saved=withContext(Dispatchers.IO){
-     require(canWrite()){"Calendar write permission is required"}
-     require(sources.any{it.id==e.source&&it.writable}){"This calendar is unavailable or read-only"}
-     require(!e.recurring){"Recurring events must use the system calendar editor"}
+     require(canWrite()){uiText("Calendar write permission is required", "Skrivbehörighet för kalendern krävs")}
+     require(sources.any{it.id==e.source&&it.writable}){uiText("This calendar is unavailable or read-only", "Kalendern är otillgänglig eller skrivskyddad")}
+     require(!e.recurring){uiText("Recurring events must use the system calendar editor", "Återkommande händelser måste redigeras i enhetens kalenderapp")}
      val resolver=context.contentResolver
      if(e.providerId!=null) resolver.query(ContentUris.withAppendedId(C.Events.CONTENT_URI,e.providerId),arrayOf(C.Events.RRULE,C.Events.RDATE,C.Events.ORIGINAL_ID,C.Events.CALENDAR_ID),null,null,null)?.use{c->
-      require(c.moveToFirst()){"This event no longer exists"}
-      require(c.getLong(3).toString()==e.source){"The original calendar changed"}
-      require(c.getString(0).isNullOrBlank()&&c.getString(1).isNullOrBlank()&&c.isNull(2)){"This event is now recurring; reopen it in the system calendar editor"}
-     }?:error("Event unavailable")
+      require(c.moveToFirst()){uiText("This event no longer exists", "Händelsen finns inte längre")}
+      require(c.getLong(3).toString()==e.source){uiText("The original calendar changed", "Ursprungskalendern har ändrats")}
+      require(c.getString(0).isNullOrBlank()&&c.getString(1).isNullOrBlank()&&c.isNull(2)){uiText("This event is now recurring; reopen it in the system calendar editor", "Händelsen är nu återkommande. Öppna den igen i enhetens kalenderapp")}
+     }?:error(uiText("Event unavailable", "Händelsen är inte tillgänglig"))
      val bounds=if(delete)null else e.bounds()
      rememberAttempt(e,delete);attempted=true
-     if(delete){require(e.providerId!=null);require(resolver.delete(ContentUris.withAppendedId(C.Events.CONTENT_URI,e.providerId),null,null)==1){"Deletion outcome needs checking"};e}
+     if(delete){require(e.providerId!=null);require(resolver.delete(ContentUris.withAppendedId(C.Events.CONTENT_URI,e.providerId),null,null)==1){uiText("Deletion outcome needs checking", "Kontrollera om händelsen togs bort")};e}
      else {
       val values=ContentValues().apply{put(C.Events.TITLE,e.title);put(C.Events.DTSTART,bounds!!.first);put(C.Events.DTEND,bounds.second);put(C.Events.ALL_DAY,if(e.allDay)1 else 0);put(C.Events.EVENT_TIMEZONE,if(e.allDay)"UTC"else e.zone);put(C.Events.EVENT_LOCATION,e.location);put(C.Events.DESCRIPTION,e.notes)
        if(e.providerId==null){put(C.Events.CALENDAR_ID,e.source.toLong());put(C.Events.CUSTOM_APP_URI,"calendars-draft:"+e.id)}}
-      val id=if(e.providerId==null)ContentUris.parseId(requireNotNull(resolver.insert(C.Events.CONTENT_URI,values)){"Addition outcome needs checking"}) else {require(resolver.update(ContentUris.withAppendedId(C.Events.CONTENT_URI,e.providerId),values,null,null)==1){"Update outcome needs checking"};e.providerId}
+      val id=if(e.providerId==null)ContentUris.parseId(requireNotNull(resolver.insert(C.Events.CONTENT_URI,values)){uiText("Addition outcome needs checking", "Kontrollera om händelsen lades till")}) else {require(resolver.update(ContentUris.withAppendedId(C.Events.CONTENT_URI,e.providerId),values,null,null)==1){uiText("Update outcome needs checking", "Kontrollera om händelsen uppdaterades")};e.providerId}
       e.copy(id="device-$id-${bounds!!.first}",providerId=id,instanceBegin=bounds.first,reviewRequired=false,photo=null,photoWarnings="")
      }
     }
     complete(e,saved,delete,month,done)
-   }catch(ex:Exception){writeProblems=writeProblems+(e.id to WriteProblem(e,delete,"Calendar change failed. Your draft is kept. ${ex.message}",attempted))}
+   }catch(ex:Exception){writeProblems=writeProblems+(e.id to WriteProblem(e,delete,(if (AppLanguage.swedish) "Kalenderändringen misslyckades. Utkastet finns kvar. ${ex.message?.let(::retainedMessage)}" else "Calendar change failed. Your draft is kept. ${ex.message}"),attempted))}
    finally{writing=false}
   }
  }
@@ -90,14 +90,14 @@ class DeviceCalendars(private val context:Context){
   val p=writeProblems[id]?:return;if(writing)return;writing=true
   scope.launch{try{
    val saved=withContext(Dispatchers.IO){
-    require(canRead()){"Calendar read permission is required"}
+    require(canRead()){uiText("Calendar read permission is required", "Läsbehörighet för kalendern krävs")}
     val e=p.event
-    requireNotNull(context.contentResolver.query(ContentUris.withAppendedId(C.Calendars.CONTENT_URI,e.source.toLong()),arrayOf(C.Calendars._ID),null,null,null)){"Calendar provider unavailable"}.use { calendar ->
+    requireNotNull(context.contentResolver.query(ContentUris.withAppendedId(C.Calendars.CONTENT_URI,e.source.toLong()),arrayOf(C.Calendars._ID),null,null,null)){uiText("Calendar provider unavailable", "Kalendertjänsten är inte tillgänglig")}.use { calendar ->
      require(calendar.moveToFirst()) {"The original calendar is unavailable. Restore its account or access before checking again."}
     }
     val uri=if(e.providerId==null)C.Events.CONTENT_URI else ContentUris.withAppendedId(C.Events.CONTENT_URI,e.providerId)
     val projection=arrayOf(C.Events._ID,C.Events.CALENDAR_ID,C.Events.TITLE,C.Events.DTSTART,C.Events.DTEND,C.Events.ALL_DAY,C.Events.EVENT_LOCATION,C.Events.DESCRIPTION,C.Events.RRULE,C.Events.RDATE,C.Events.ORIGINAL_ID,C.Events.EVENT_TIMEZONE)
-    val cursor=requireNotNull(context.contentResolver.query(uri,projection,if(e.providerId==null)C.Events.CUSTOM_APP_URI+" = ?"else null,if(e.providerId==null)arrayOf("calendars-draft:"+e.id)else null,null)){"Calendar provider unavailable"}
+    val cursor=requireNotNull(context.contentResolver.query(uri,projection,if(e.providerId==null)C.Events.CUSTOM_APP_URI+" = ?"else null,if(e.providerId==null)arrayOf("calendars-draft:"+e.id)else null,null)){uiText("Calendar provider unavailable", "Kalendertjänsten är inte tillgänglig")}
     cursor.use{c->
      if(!c.moveToFirst()) {
       if(p.delete)return@withContext e
@@ -117,10 +117,10 @@ class DeviceCalendars(private val context:Context){
    else {
     // Existing event was read successfully and differs (or a deletion did not happen).
     journal.edit().remove(id).commit()
-    writeProblems=writeProblems+(id to p.copy(uncertain=false,detail="Checked the original event. This change is not present. Review your draft, then explicitly retry ${if(p.delete)"Delete"else"Update"}."))
+    writeProblems=writeProblems+(id to p.copy(uncertain=false,detail=(if (AppLanguage.swedish) "Ändringen finns inte i den ursprungliga händelsen. Granska utkastet och välj sedan ${if (p.delete) "Ta bort" else "Uppdatera"} igen." else "Checked the original event. This change is not present. Review your draft, then explicitly retry ${if(p.delete)"Delete"else"Update"}.")))
     refresh(month)
    }
-  }catch(ex:Exception){writeProblems=writeProblems+(id to p.copy(detail="Could not confirm this change. ${ex.message}"))}finally{writing=false}}
+  }catch(ex:Exception){writeProblems=writeProblems+(id to p.copy(detail=(if (AppLanguage.swedish) "Det gick inte att bekräfta ändringen. ${ex.message?.let(::retainedMessage)}" else "Could not confirm this change. ${ex.message}")))}finally{writing=false}}
  }
  fun close(){scope.cancel()}
 }

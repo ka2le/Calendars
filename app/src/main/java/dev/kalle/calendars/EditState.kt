@@ -32,9 +32,14 @@ class EditHistory {
         }
         val history = steps.getOrPut(before.id) { mutableListOf() }
         val last = history.lastOrNull()
-        if (last != null && last.fields == fields && now - last.at in 0..900) last.at = now
+        if (last != null && last.before.reviewRequired == before.reviewRequired && last.fields == fields && now - last.at in 0..900) last.at = now
         else { history += Step(before, fields, now); if (history.size > 50) history.removeAt(0) }
     }
     fun canUndo(id: String) = steps[id]?.isNotEmpty() == true
-    fun undo(id: String): EventDraft? = steps[id]?.removeLastOrNull()?.before
+    fun undo(current: EventDraft): EventDraft? {
+        val before = steps[current.id]?.removeLastOrNull()?.before ?: return null
+        return current.copy(title = before.title, location = before.location, notes = before.notes,
+            zone = before.zone, allDay = before.allDay, startDate = before.startDate,
+            startTime = before.startTime, endDate = before.endDate, endTime = before.endTime)
+    }
 }

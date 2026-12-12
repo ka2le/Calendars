@@ -22,10 +22,25 @@ class EditStateChecks {
   val h=EditHistory();val one=e.copy(title="A");val two=one.copy(title="AB")
   h.record(e,one,100);h.record(one,two,200)
   val moved=two.withStartTime(two.startTime,"23:17");h.record(two,moved,300)
-  assertEquals(two,h.undo(e.id));assertEquals(e,h.undo(e.id));assertFalse(h.canUndo(e.id))
+  assertEquals(two,h.undo(moved));assertEquals(e,h.undo(two));assertFalse(h.canUndo(e.id))
   val other=EventDraft(title="Other");h.record(other,other.copy(notes="Note"),500)
   assertFalse(h.canUndo(e.id));assertTrue(h.canUndo(other.id))
   h.record(e.copy(source="42"),e.copy(source="42",title="Provider"),600);assertFalse(h.canUndo(e.id))
+ }
+ @Test fun photoEditsUndoAcrossAcceptance() {
+  val draft = EventDraft(title="Scan", reviewRequired=true, photo="receipt.jpg", photoWarnings="Check time")
+  val moved = draft.withStartTime(draft.startTime, "23:17")
+  val corrected = moved.copy(title="Appointment")
+  val accepted = corrected.copy(reviewRequired=false, photo=null, photoWarnings="")
+  val renamed = accepted.copy(title="Visit")
+  val history = EditHistory()
+  history.record(draft, moved, 100)
+  history.record(moved, corrected, 200)
+  history.record(accepted, renamed, 300)
+  assertEquals(accepted, history.undo(renamed))
+  val titleRestored = history.undo(accepted)!!
+  assertEquals(accepted.copy(title=draft.title), titleRestored)
+  assertEquals(draft.copy(reviewRequired=false, photo=null, photoWarnings=""), history.undo(titleRestored))
  }
  @Test fun localCopiesAreIndependentAndRetainOddMinutesAndSpan() {
   val original=EventDraft(title="Trip",startDate="03.12.2026",endDate="05.12.2026",startTime="09:17",endTime="10:23",zone="Europe/Budapest",location="Hall",notes="Bring pass")

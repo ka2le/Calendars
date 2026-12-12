@@ -175,7 +175,7 @@ internal class PhotoModels(private val context: Context, private val scope: Coro
             else {
                 val request=client.newCall(Request.Builder().url(DEFAULT_URL).build()).also { call=it }
                 request.execute().use { response ->
-                    check(response.isSuccessful) { "Gemma download failed (HTTP ${response.code}). Open the model source to check access, then retry." }
+                    check(response.isSuccessful) { (if (AppLanguage.swedish) "Det gick inte att hämta Gemma (HTTP ${response.code}). Öppna modellkällan för att kontrollera åtkomsten och försök sedan igen." else "Gemma download failed (HTTP ${response.code}). Open the model source to check access, then retry.") }
                     val body=checkNotNull(response.body)
                     require(body.contentLength()<0 || body.contentLength()==DEFAULT_SIZE) { "Unexpected model download size." }
                     body.byteStream().use { input -> resolver.openOutputStream(document,"w")!!.use { output -> verify(input,output) } }
@@ -203,7 +203,7 @@ internal class PhotoModels(private val context: Context, private val scope: Coro
             try { block() }
             catch(e: CancellationException) { throw e }
             catch(e: Exception) { mutable.update { it.copy(error=e.message ?: "Model access failed.") } }
-            catch(e: LinkageError) { mutable.update { it.copy(error="The image-model runtime is unavailable on this device. ${e.message}") } }
+            catch(e: LinkageError) { mutable.update { it.copy(error=(if (AppLanguage.swedish) "Bildmodellen kan inte köras på den här enheten. ${e.message}" else "The image-model runtime is unavailable on this device. ${e.message}")) } }
             finally { call=null;mutable.update { it.copy(busy=false,downloading=false,progress=null) } }
         }
     }

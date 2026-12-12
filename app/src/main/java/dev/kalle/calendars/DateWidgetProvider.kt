@@ -57,6 +57,7 @@ class DateWidgetProvider : AppWidgetProvider() {
 
         private fun sizedViews(context: Context, background: Bitmap, width: Float, height: Float): RemoteViews =
             RemoteViews(context.packageName, R.layout.date_widget).apply {
+            setContentDescription(R.id.widget_open, if (AppLanguage.isSwedish(context)) "Öppna Calendars" else "Open Calendars")
             setImageViewBitmap(R.id.widget_scene, background)
             if (Build.VERSION.SDK_INT >= 31) {
                 // Fill an ordinary shortcut cell, reserving room for its name. Compact hosts can scale down.

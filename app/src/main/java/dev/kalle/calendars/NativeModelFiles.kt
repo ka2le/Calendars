@@ -22,14 +22,14 @@ internal object NativeModelFiles {
         if (module in modules) return
         if (module == "liblitertlm_jni.so") Class.forName("com.google.ai.edge.litertlm.LiteRtLmJni")
         else if (module == "liblitert-lm.so") System.loadLibrary("litert-lm")
-        else error("Unsupported inference library")
+        else error(uiText("Unsupported inference library", "Inferensbiblioteket stöds inte"))
         if (!ready) {
-            check(ByteHook.init(ByteHook.ConfigBuilder().setMode(ByteHook.Mode.MANUAL).build()) == 0) { "Could not start scoped model access." }
+            check(ByteHook.init(ByteHook.ConfigBuilder().setMode(ByteHook.Mode.MANUAL).build()) == 0) { uiText("Could not start scoped model access.", "Det gick inte att starta begränsad åtkomst till modellen.") }
             System.loadLibrary("calendar_model_files")
-            check(initialize() == 0) { "Scoped model access is unavailable." }
+            check(initialize() == 0) { uiText("Scoped model access is unavailable.", "Begränsad åtkomst till modellen är inte tillgänglig.") }
             ready = true
         }
-        check(attach(module) == 0) { "Cannot enable model folder access for $module." }
+        check(attach(module) == 0) { (if (AppLanguage.swedish) "Det går inte att ge $module åtkomst till modellmappen." else "Cannot enable model folder access for $module.") }
         modules.add(module)
     }
 

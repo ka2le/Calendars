@@ -95,11 +95,10 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
-private val monthName = DateTimeFormatter.ofPattern("MMMM", Locale.UK)
-private val weekdayName = DateTimeFormatter.ofPattern("EEEE", Locale.UK)
-private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
+private val monthName get() = DateTimeFormatter.ofPattern("MMMM", AppLanguage.locale)
+private val weekdayName get() = DateTimeFormatter.ofPattern("EEEE", AppLanguage.locale)
+private val dayMonthName get() = DateTimeFormatter.ofPattern("d MMMM", AppLanguage.locale)
 
 /*
  * Calendar views and their agendas share one scrolling page; Event view lists upcoming dates.
@@ -141,8 +140,8 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
     val typing = WindowInsets.isImeVisible
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { activity.watch(); device.refresh(queryMonth) }
     fun request() { permission.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)) }
-    fun setup() { try { activity.startActivity(Intent(Settings.ACTION_SYNC_SETTINGS)) } catch (e: Exception) { notice = "Account settings could not be opened: ${e.message}" } }
-    fun undo(e: EventDraft) { scope.launch { if (snack.showSnackbar("${e.title.ifBlank { "Event draft" }} removed", "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) { store.edit(e); expanded = e.id } } }
+    fun setup() { try { activity.startActivity(Intent(Settings.ACTION_SYNC_SETTINGS)) } catch (e: Exception) { notice = (if (AppLanguage.swedish) "Det gick inte att öppna kontoinställningarna. ${e.message}" else "Account settings could not be opened: ${e.message}") } }
+    fun undo(e: EventDraft) { scope.launch { if (snack.showSnackbar((if (AppLanguage.swedish) "${e.title.ifBlank { "Händelseutkast" }} har tagits bort" else "${e.title.ifBlank { "Event draft" }} removed"), uiText("Undo", "Ångra"), duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) { store.edit(e); expanded = e.id } } }
     fun removeLocal(e: EventDraft) { store.change { it.copy(local = it.local.filterNot { v -> v.id == e.id }, drafts = it.drafts.filterNot { v -> v.id == e.id }) }; expanded = ""; undo(e) }
     fun add(date: LocalDate = if (eventView) today else day) {
         val destination = newEventDestination(book, sourceList)
@@ -165,9 +164,9 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
         if (searching) searchRange.last else if (eventView) through else day)
     val deviceStatus = when {
         !hasDeviceCalendars || coveringRead -> null
-        !device.permission -> "Device dates not read: allow calendar access. Local events remain available."
-        device.reading -> "Loading device dates… Local events remain available."
-        else -> "Device dates not read. Retry reading calendars. Local events remain available."
+        !device.permission -> uiText("Device dates not read: allow calendar access. Local events remain available.", "Ge kalenderåtkomst för att läsa händelser på enheten. Lokala händelser är fortfarande tillgängliga.")
+        device.reading -> uiText("Loading device dates… Local events remain available.", "Läser in händelser från enheten… Lokala händelser är fortfarande tillgängliga.")
+        else -> uiText("Device dates not read. Retry reading calendars. Local events remain available.", "Det gick inte att läsa händelser på enheten. Försök läsa in kalendrarna igen. Lokala händelser är fortfarande tillgängliga.")
     }
     val lines = if (searching) upcomingLines(visible.filter { it.matches(query) && it.dayRange()?.let { days -> days.first <= searchRange.last && days.last >= searchRange.first } == true || it.id == expanded }, searchRange.first, searchRange.last, expanded)
         else if (eventView) upcomingLines(visible, today, if (hasDeviceCalendars) through else LocalDate.MAX, expanded)
@@ -247,7 +246,7 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                                     } catch (ex: Exception) { notice = "No system calendar editor is available. Install or enable a calendar app to edit recurring events." }
                                 },
                                 addAnother = { add(eventDay) }, reveal = reveal == e.id, revealed = { if (reveal == e.id) reveal = null },
-                                undoEdit = if (e.source == "local" && historyVersion >= 0 && history.canUndo(e.id)) ({ history.undo(e.id)?.let(store::edit); historyVersion++ }) else null,
+                                undoEdit = if (e.source == "local" && historyVersion >= 0 && history.canUndo(e.id)) ({ history.undo(e)?.let(store::edit); historyVersion++ }) else null,
                                 copyEvent = if (e.source == "local" && e.providerId == null && !e.recurring && !e.reviewRequired) ({
                                     val copy = e.localCopy(); store.edit(copy); expanded = copy.id; focusNew = true; reveal = copy.id
                                 }) else null,
@@ -260,7 +259,7 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                                         if (expanded == e.id) expanded = store.book.drafts.firstOrNull { it.providerId == saved.providerId }?.id ?: ""
                                         notice = "Checked Android Calendar Provider: the submitted change is present. Newer edits remain unsent."
                                     } else { sourcesOpen = true; device.refresh(queryMonth) }
-                                }, writeRecoveryLabel = if (!device.canRead() || (device.writeProblems[e.id]?.uncertain != true && !device.canWrite())) "Calendar permission settings" else null,
+                                }, writeRecoveryLabel = if (!device.canRead() || (device.writeProblems[e.id]?.uncertain != true && !device.canWrite())) uiText("Calendar permission settings", "Kalenderbehörigheter") else null,
                                 photoContext = if (e.reviewRequired && expanded == e.id) ({ PhotoReviewHeader(ai, e) }) else null)
     }
 
@@ -273,9 +272,9 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                     viewName = next.name
                     if (next == CalendarView.WEEK && YearMonth.from(day) != month) dayText = month.atDay(1).toString()
                 }, toggle = { sourcesOpen = !sourcesOpen }, goToday = ::goToday)
-            store.error?.let { Banner(it, Berry, "Retry opening local events", store::retry) }
-            notice?.let { Banner(it, Meadow, "Dismiss") { notice = null } }
-            device.error?.let { Banner(it, Berry, "Retry reading calendars") { device.refresh(queryMonth) } }
+            store.error?.let { Banner(it, Berry, store.retryLabel, store::retry) }
+            notice?.let { Banner(retainedMessage(it), Meadow, uiText("Dismiss", "Stäng")) { notice = null } }
+            device.error?.let { Banner(it, Berry, uiText("Retry reading calendars", "Läs in kalendrarna igen")) { device.refresh(queryMonth) } }
             if (sourcesOpen) SourcePanel(sourceList, book.selected, device.permission, { source -> store.change { it.copy(selected = if (source in it.selected) it.selected - source else it.selected + source) } },
                 ::request, ::setup) { activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}"))) }
             else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -286,7 +285,7 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                 val oneWeek = typing || maxHeight < (weeks * 56 + 96 + 72 + 150).dp
                 // Use the available page for the week, retaining its title, day heading and one agenda row.
                 val weekHeight = if (typing) 118.dp else (maxHeight - 64.dp - 160.dp * LocalDensity.current.fontScale).coerceAtLeast(160.dp)
-                LazyColumn(Modifier.fillMaxSize().semantics { contentDescription = "Calendar page" }, state = list,
+                LazyColumn(Modifier.fillMaxSize().semantics { contentDescription = uiText("Calendar page", "Kalendersida") }, state = list,
                     contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!eventView && !searching) item(key = "calendar", contentType = "calendar") {
                         MonthCard(month, day, today, events.filter { !it.reviewRequired && it.source in book.selected }, colors,
@@ -306,11 +305,11 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                                 val searchFocus = remember { FocusRequester() }
                                 LaunchedEffect(Unit) { searchFocus.requestFocus() }
                                 TextField(query, { query = it }, Modifier.fillMaxWidth().focusRequester(searchFocus), singleLine = true,
-                                    placeholder = { Text("Title, location or notes") }, label = { Text("Search events") })
+                                    placeholder = { Text(uiText("Title, location or notes", "Titel, plats eller anteckningar")) }, label = { Text(uiText("Search events", "Sök händelser")) })
                                 Text(searchRange.first.format(longDate) + " – " + searchRange.last.format(longDate) + " · " +
-                                    book.selected.joinToString { id -> sourceList.firstOrNull { it.id == id }?.name ?: "Unavailable calendar ($id)" },
+                                    book.selected.joinToString { id -> sourceList.firstOrNull { it.id == id }?.name ?: (if (AppLanguage.swedish) "Kalendern är inte tillgänglig ($id)" else "Unavailable calendar ($id)") },
                                     Modifier.padding(top = 6.dp), style = Small, color = Quiet)
-                                if (hasDeviceCalendars) Text(if (coveringRead) "Device coverage read successfully." else "Device coverage incomplete; results include only previously read events and drafts.", style = Small, color = Quiet)
+                                if (hasDeviceCalendars) Text(if (coveringRead) uiText("Device coverage read successfully.", "Alla händelser från enheten har lästs in.") else uiText("Device coverage incomplete; results include only previously read events and drafts.", "Vissa händelser på enheten kunde inte läsas in. Endast tidigare inlästa händelser och utkast visas."), style = Small, color = Quiet)
                             }
                         } else if (eventView) UpcomingHeader({ add(today) }) { PhotoEventAction(ai, newEventDestination(book, sourceList).source, sourceList) { settingsOpen = true } }
                         else DayHeader(day, today, { add() }) { PhotoEventAction(ai, newEventDestination(book, sourceList).source, sourceList) { settingsOpen = true } }
@@ -318,7 +317,7 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                             Column(Modifier.padding(horizontal = 20.dp)) {
                                 Text(status, style = Small, color = Quiet)
                                 TextButton(onClick = { if (!device.permission) request() else device.refresh(queryMonth) }, enabled = !device.reading) {
-                                    Text(if (!device.permission) "Allow calendar access" else "Retry reading calendars")
+                                    Text(if (!device.permission) uiText("Allow calendar access", "Ge kalenderåtkomst") else uiText("Retry reading calendars", "Läs in kalendrarna igen"))
                                 }
                             }
                         }
@@ -328,7 +327,7 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                         renderEvent(event, parseDate(event.startDate) ?: day, Modifier.animateItem())
                     }
                     if (lines.isEmpty() && reviews.isEmpty()) item(key = "empty") {
-                        Text(if (book.selected.isEmpty()) "Choose calendars to show." else if (searching) "No matches in this date range and selected calendars" else if (deviceStatus != null) "No local or previously read events here" else if (eventView) "No upcoming events in the searched dates" else "No events", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = Body, color = Quiet)
+                        Text(if (book.selected.isEmpty()) uiText("Choose calendars to show.", "Välj vilka kalendrar som ska visas.") else if (searching) uiText("No matches in this date range and selected calendars", "Inga träffar för valda datum och kalendrar") else if (deviceStatus != null) uiText("No local or previously read events here", "Inga lokala eller tidigare inlästa händelser här") else if (eventView) uiText("No upcoming events in the searched dates", "Inga kommande händelser under perioden") else uiText("No events", "Inga händelser"), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = Body, color = Quiet)
                     }
                     items(lines, key = { it.key }, contentType = { if (it is AgendaLine.Date) "date" else "event" }) { line ->
                         if (line is AgendaLine.Date) UpcomingDate(line.day, today)
@@ -339,9 +338,9 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                     }
                     if (!searching && eventView && device.permission && device.sources.any { it.id in book.selected } && book.selected.isNotEmpty()) item(key = "later") {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(if (device.covers(today, through)) "Device events through " + through.format(longDate) else "Requested device dates through " + through.format(longDate), style = Small, color = Quiet)
+                            Text(if (device.covers(today, through)) uiText("Device events through ", "Händelser på enheten till och med ") + through.format(longDate) else uiText("Requested device dates through ", "Begärda datum på enheten till och med ") + through.format(longDate), style = Small, color = Quiet)
                             TextButton(enabled = !device.reading, onClick = { throughText = through.plusMonths(3).toString() }) {
-                                Text(if (device.reading) "Loading…" else "Show later events")
+                                Text(if (device.reading) uiText("Loading…", "Läser in…") else uiText("Show later events", "Visa senare händelser"))
                             }
                         }
                     }
@@ -362,12 +361,12 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
         Row(Modifier.clip(CircleShape).background(Mist).clickable(onClick = toggle).heightIn(min = 44.dp).padding(start = 12.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (!open) ColorStack(colors)
-            Text(if (open) "Done" else "Calendars", style = Body.copy(fontWeight = FontWeight.SemiBold), color = Ink)
+            Text(if (open) uiText("Done", "Klar") else uiText("Calendars", "Kalendrar"), style = Body.copy(fontWeight = FontWeight.SemiBold), color = Ink)
         }
         Spacer(Modifier.weight(1f))
         AnimatedVisibility(showToday, enter = fadeIn() + scaleIn(initialScale = .8f), exit = fadeOut() + scaleOut(targetScale = .8f)) { TodayTile(today, goToday) }
         if (!open) {
-            if (searching) TextButton(onClick = search, modifier = Modifier.semantics { contentDescription = "Close search" }) { Text("Close", color = Ink) }
+            if (searching) TextButton(onClick = search, modifier = Modifier.semantics { contentDescription = uiText("Close search", "Stäng sökningen") }) { Text(uiText("Close", "Stäng"), color = Ink) }
             else ViewDropdown(view, selectView, search)
         }
     }
@@ -380,8 +379,8 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
     Box {
         TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
             tooltip = { PlainTooltip { Text(view.label) } }, state = rememberTooltipState()) {
-            Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = "Choose calendar view", role = Role.Button) { open = true }
-                .semantics { contentDescription = "Calendar view"; stateDescription = view.label }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = uiText("Choose calendar view", "Välj kalendervy"), role = Role.Button) { open = true }
+                .semantics { contentDescription = uiText("Calendar view", "Kalendervy"); stateDescription = view.label }, contentAlignment = Alignment.Center) {
                 ViewIcon(view)
             }
         }
@@ -392,7 +391,7 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
                     modifier = Modifier.background(if (view == option) tint(Sky, .12f) else Color.Transparent).semantics { selected = view == option },
                     onClick = { open = false; select(option) })
             }
-            DropdownMenuItem(text = { Text("Search events", style = Body, color = Ink) }, onClick = { open = false; search() })
+            DropdownMenuItem(text = { Text(uiText("Search events", "Sök händelser"), style = Body, color = Ink) }, onClick = { open = false; search() })
         }
     }
 }
@@ -421,13 +420,13 @@ private val dayMonthName = DateTimeFormatter.ofPattern("d MMMM", Locale.UK)
     var hint by remember { mutableStateOf(false) }
     Box {
         Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp))
-            .combinedClickable(onClickLabel = "Go to today", onLongClick = { hint = true }, onClick = onClick)
-            .semantics { contentDescription = "Today, " + today.format(longDate); role = Role.Button }, contentAlignment = Alignment.Center) {
+            .combinedClickable(onClickLabel = uiText("Go to today", "Gå till i dag"), onLongClick = { hint = true }, onClick = onClick)
+            .semantics { contentDescription = uiText("Today, ", "I dag, ") + today.format(longDate); role = Role.Button }, contentAlignment = Alignment.Center) {
             // The layers are drawn on the launcher's 108dp canvas, of which the middle 72dp is visible.
             Image(painterResource(MonthScenes[today.monthValue - 1]), null, Modifier.requiredSize(63.dp), contentScale = ContentScale.FillBounds)
             Image(painterResource(DateNumerals[today.dayOfMonth - 1]), null, Modifier.requiredSize(63.dp), contentScale = ContentScale.FillBounds)
         }
-        LongPressHint("Today", hint) { hint = false }
+        LongPressHint(uiText("Today", "I dag"), hint) { hint = false }
     }
 }
 
@@ -457,7 +456,7 @@ fun Modifier.monthSwipe(month: YearMonth, move: (YearMonth) -> Unit): Modifier =
 /** Text that reads on a calendar's colour. */
 fun onColor(c: Color) = if (c.luminance() > .55f) Ink else Color.White
 
-private fun dayLabel(d: LocalDate, count: Int) = d.format(longDate) + when (count) { 0 -> ""; 1 -> ", 1 event"; else -> ", $count events" }
+private fun dayLabel(d: LocalDate, count: Int) = d.format(longDate) + when (count) { 0 -> ""; 1 -> uiText(", 1 event", ", 1 händelse"); else -> (if (AppLanguage.swedish) ", $count händelser" else ", $count events") }
 
 /**
  * The browsing month. With [lanes] > 0 each day lists its events by title, multi-day events as one bar across
@@ -467,7 +466,7 @@ private fun dayLabel(d: LocalDate, count: Int) = d.format(longDate) + when (coun
                           weekView: Boolean, weekHeight: androidx.compose.ui.unit.Dp, openEvent: (EventDraft, LocalDate) -> Unit,
                           moveWeek: (LocalDate) -> Unit, move: (YearMonth) -> Unit, select: (LocalDate) -> Unit) {
     val spans = remember(events) { events.mapNotNull { e -> e.dayRange()?.let { Span(e.id, it, e.allDay, runCatching { e.bounds().first }.getOrDefault(Long.MAX_VALUE)) } } }
-    val names = remember(events) { events.associate { it.id to it.title.ifBlank { "Untitled" } } }
+    val names = remember(events, AppLanguage.locale) { events.associate { it.id to it.title.ifBlank { uiText("Untitled", "Utan titel") } } }
     val tints = remember(events, colors) { events.associate { it.id to (colors[it.source] ?: Quiet) } }
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(28.dp)).background(Brush.verticalGradient(listOf(SkyTop, SkyBottom)))
         .animateContentSize().padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 6.dp)) {
@@ -499,9 +498,9 @@ private fun dayLabel(d: LocalDate, count: Int) = d.format(longDate) + when (coun
             withStyle(SpanStyle(color = Ink, fontWeight = FontWeight.SemiBold)) { append(month.format(monthName)) }
             withStyle(SpanStyle(color = Quiet, fontWeight = FontWeight.Medium)) { append(" " + month.year) }
         }, Modifier.weight(1f).semantics { heading() }, style = TextStyle(fontFamily = Round, fontSize = if (big) 26.sp else 17.sp))
-        RoundButton("Previous month", if (big) 42 else 36, Color.White.copy(alpha = if (big) .75f else 1f), onClick = { move(month.minusMonths(1)) }) { Chevron(Ink, left = true) }
+        RoundButton(uiText("Previous month", "Föregående månad"), if (big) 42 else 36, Color.White.copy(alpha = if (big) .75f else 1f), onClick = { move(month.minusMonths(1)) }) { Chevron(Ink, left = true) }
         Spacer(Modifier.width(6.dp))
-        RoundButton("Next month", if (big) 42 else 36, Color.White.copy(alpha = if (big) .75f else 1f), onClick = { move(month.plusMonths(1)) }) { Chevron(Ink, left = false) }
+        RoundButton(uiText("Next month", "Nästa månad"), if (big) 42 else 36, Color.White.copy(alpha = if (big) .75f else 1f), onClick = { move(month.plusMonths(1)) }) { Chevron(Ink, left = false) }
     }
 }
 
@@ -514,21 +513,21 @@ fun Modifier.weekSwipe(day: LocalDate, move: (LocalDate) -> Unit): Modifier = po
 
 @Composable private fun WeekTitle(day: LocalDate, move: (LocalDate) -> Unit) {
     val monday = day.minusDays((day.dayOfWeek.value - 1).toLong()); val sunday = monday.plusDays(6)
-    val date = DateTimeFormatter.ofPattern("d MMM", Locale.UK)
+    val date = DateTimeFormatter.ofPattern("d MMM", AppLanguage.locale)
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(monday.format(date) + " – " + sunday.format(date) + " " + sunday.year,
             Modifier.weight(1f).semantics { heading() }, style = TextStyle(fontFamily = Round, fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Ink))
-        RoundButton("Previous week", 42, Color.White.copy(alpha = .75f), { move(day.minusWeeks(1)) }) { Chevron(Ink, left = true) }
+        RoundButton(uiText("Previous week", "Föregående vecka"), 42, Color.White.copy(alpha = .75f), { move(day.minusWeeks(1)) }) { Chevron(Ink, left = true) }
         Spacer(Modifier.width(6.dp))
-        RoundButton("Next week", 42, Color.White.copy(alpha = .75f), { move(day.plusWeeks(1)) }) { Chevron(Ink, left = false) }
+        RoundButton(uiText("Next week", "Nästa vecka"), 42, Color.White.copy(alpha = .75f), { move(day.plusWeeks(1)) }) { Chevron(Ink, left = false) }
     }
 }
 
 @Composable fun WeekdayHeader(weekNumbers: Boolean) {
     val style = TextStyle(fontFamily = Sans, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = Quiet, textAlign = TextAlign.Center)
     Row(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
-        if (weekNumbers) Text("Wk", Modifier.width(26.dp), style = style.copy(fontWeight = FontWeight.Normal, fontSize = 10.sp))
-        listOf("M", "T", "W", "T", "F", "S", "S").forEach { Text(it, Modifier.weight(1f), style = style) }
+        if (weekNumbers) Text(uiText("Wk", "V."), Modifier.width(26.dp), style = style.copy(fontWeight = FontWeight.Normal, fontSize = 10.sp))
+        weekdayInitials.forEach { Text(it, Modifier.weight(1f), style = style) }
     }
 }
 
@@ -623,21 +622,21 @@ fun Modifier.weekSwipe(day: LocalDate, move: (LocalDate) -> Unit): Modifier = po
 
 @Composable private fun UpcomingHeader(add: () -> Unit, photo: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Upcoming", Modifier.weight(1f).semantics { heading() }, style = TextStyle(fontFamily = Round, fontWeight = FontWeight.SemiBold, fontSize = 26.sp, color = Ink))
+        Text(uiText("Upcoming", "Kommande"), Modifier.weight(1f).semantics { heading() }, style = TextStyle(fontFamily = Round, fontWeight = FontWeight.SemiBold, fontSize = 26.sp, color = Ink))
         photo()
         Button(onClick = add, colors = ButtonDefaults.buttonColors(containerColor = Sun, contentColor = Ink), contentPadding = PaddingValues(horizontal = 20.dp),
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("+ Event", style = Body.copy(fontWeight = FontWeight.SemiBold)) }
+            modifier = Modifier.heightIn(min = 48.dp)) { Text(uiText("+ Event", "+ Händelse"), style = Body.copy(fontWeight = FontWeight.SemiBold)) }
     }
 }
 
 @Composable private fun UpcomingDate(day: LocalDate, today: LocalDate) {
-    Text((if (day == today) "Today · " else "") + day.format(longDate),
+    Text((if (day == today) uiText("Today · ", "I dag · ") else "") + day.format(longDate),
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 2.dp).semantics { heading() },
         style = Body.copy(fontWeight = FontWeight.SemiBold), color = if (day == today) SkyDeep else Ink)
 }
 
 @Composable fun DayHeader(day: LocalDate, today: LocalDate, add: () -> Unit, photo: @Composable () -> Unit = {}) {
-    val relative = when (day) { today -> "Today, "; today.plusDays(1) -> "Tomorrow, "; today.minusDays(1) -> "Yesterday, "; else -> "" }
+    val relative = when (day) { today -> uiText("Today, ", "I dag, "); today.plusDays(1) -> uiText("Tomorrow, ", "I morgon, "); today.minusDays(1) -> uiText("Yesterday, ", "I går, "); else -> "" }
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(relative + day.format(weekdayName), style = Body.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), color = if (day == today) SkyDeep else Quiet)
@@ -645,18 +644,18 @@ fun Modifier.weekSwipe(day: LocalDate, move: (LocalDate) -> Unit): Modifier = po
         }
         photo()
         Button(onClick = add, colors = ButtonDefaults.buttonColors(containerColor = Sun, contentColor = Ink), contentPadding = PaddingValues(horizontal = 20.dp),
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("+ Event", style = Body.copy(fontWeight = FontWeight.SemiBold)) }
+            modifier = Modifier.heightIn(min = 48.dp)) { Text(uiText("+ Event", "+ Händelse"), style = Body.copy(fontWeight = FontWeight.SemiBold)) }
     }
 }
 
 @Composable fun ConnectionCard(permission: Boolean, hasSources: Boolean, request: () -> Unit, setup: () -> Unit) {
     if (permission && hasSources) return
     Column(Modifier.padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth().clip(CardShape).background(Mist).padding(start = 18.dp, end = 8.dp, top = 16.dp, bottom = 6.dp)) {
-        Text(if (!permission) "Google & device calendars" else "No synced calendars", style = Body.copy(fontWeight = FontWeight.SemiBold), color = Ink)
-        Text(if (!permission) "Use the calendars synced by your phone’s Google account. Local events work offline." else "Add a Google account and enable Calendar sync in Android settings.",
+        Text(if (!permission) uiText("Google & device calendars", "Google- och enhetskalendrar") else uiText("No synced calendars", "Inga synkroniserade kalendrar"), style = Body.copy(fontWeight = FontWeight.SemiBold), color = Ink)
+        Text(if (!permission) uiText("Use the calendars synced by your phone’s Google account. Local events work offline.", "Använd de kalendrar som är synkroniserade med telefonens Google-konto. Lokala händelser fungerar offline.") else uiText("Add a Google account and enable Calendar sync in Android settings.", "Lägg till ett Google-konto och aktivera kalendersynkronisering i Android-inställningarna."),
             Modifier.padding(top = 4.dp, end = 10.dp, bottom = 4.dp), style = Small.copy(fontSize = 14.sp, lineHeight = 19.sp), color = Quiet)
-        if (!permission) TextButton(onClick = request) { Text("Allow calendar access") }
-        TextButton(onClick = setup) { Text(if (!permission) "Account & calendar sync settings" else "Set up calendar sync") }
+        if (!permission) TextButton(onClick = request) { Text(uiText("Allow calendar access", "Ge kalenderåtkomst")) }
+        TextButton(onClick = setup) { Text(if (!permission) uiText("Account & calendar sync settings", "Inställningar för konton och synkronisering") else uiText("Set up calendar sync", "Ställ in kalendersynkronisering")) }
     }
 }
 
@@ -671,11 +670,11 @@ fun Modifier.weekSwipe(day: LocalDate, move: (LocalDate) -> Unit): Modifier = po
         item(key = "access") {
             Column(Modifier.padding(top = 20.dp).fillMaxWidth().clip(CardShape).background(Mist).padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 6.dp)) {
                 if (!allowed) {
-                    Text("Allow access to Google calendars already synced to this phone.", Modifier.padding(top = 4.dp, end = 10.dp, bottom = 4.dp), style = Small.copy(fontSize = 14.sp, lineHeight = 19.sp), color = Quiet)
-                    TextButton(onClick = request) { Text("Allow calendar access") }
-                    TextButton(onClick = appSettings) { Text("Calendar permission settings") }
+                    Text(uiText("Allow access to Google calendars already synced to this phone.", "Ge åtkomst till Google-kalendrar som redan har synkroniserats med telefonen."), Modifier.padding(top = 4.dp, end = 10.dp, bottom = 4.dp), style = Small.copy(fontSize = 14.sp, lineHeight = 19.sp), color = Quiet)
+                    TextButton(onClick = request) { Text(uiText("Allow calendar access", "Ge kalenderåtkomst")) }
+                    TextButton(onClick = appSettings) { Text(uiText("Calendar permission settings", "Kalenderbehörigheter")) }
                 }
-                TextButton(onClick = setup) { Text("Account & calendar sync settings") }
+                TextButton(onClick = setup) { Text(uiText("Account & calendar sync settings", "Inställningar för konton och synkronisering")) }
             }
         }
     }
@@ -688,7 +687,7 @@ fun Modifier.weekSwipe(day: LocalDate, move: (LocalDate) -> Unit): Modifier = po
         ColorCheck(checked, color)
         Column(Modifier.weight(1f).padding(start = 14.dp, top = 6.dp, bottom = 6.dp)) {
             Text(s.name, style = Body.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium), color = Ink)
-            if (!s.writable) Text("Read-only", style = Small, color = Quiet)
+            if (!s.writable) Text(uiText("Read-only", "Skrivskyddad"), style = Small, color = Quiet)
         }
     }
 }
