@@ -57,3 +57,40 @@ h1,h2,.today,.day .number,.weeknum,.event-summary .time:not(.all-day-time),.stop
 .undo-notice{position:fixed;z-index:60;bottom:max(12px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);background:#1b2540;color:white;border-radius:4px;padding:8px 12px;font-size:14px;box-shadow:0 3px 8px #1b254026}
 .undo-notice [data-action=undo]{color:#ffc83d}.undo-notice [data-action=dismiss-notice]{color:white}
 .top details[open] .popover{width:max-content}.top .popover button{padding-inline:12px;gap:12px}.top .popover button[aria-pressed=true] svg{color:#1c6fb5}
+
+/* LanguageSetting and SourcePanel. Keep account setup independent of
+   the default used by newly created events. */
+.sources{max-width:680px;margin-inline:auto;overflow-wrap:anywhere}
+.sources .destination-setting{margin:2px 12px 0;font-size:1rem}
+.sources .destination-setting select{max-width:100%;flex:1 1 11rem;background:#f0f4f9;border:0;border-radius:12px;min-height:44px;font-size:1rem}
+.sources .source-row{font-size:1.0625rem;padding-block:0}
+.source-row label{min-height:52px;cursor:pointer}
+.sources .quiet{line-height:1.4;font-size:.9rem}
+.sources>.quiet{margin:0 12px 20px}
+.sources summary{display:flex;align-items:center;min-height:52px;gap:6px;cursor:pointer;font-size:1rem}
+.sources summary svg{flex:none;color:var(--quiet);width:20px;margin-left:auto}
+.sources details:not([open]) summary svg{transform:rotate(180deg)}
+.sources .setup{margin:0;color:#1c6fb5}
+.sources .setup p{color:var(--quiet)}
+.sources .connection{padding:16px 18px 4px}
+.sources .connection:has(details[open]){padding-bottom:16px}
+.sources .actions>button{padding-inline:12px;color:#1c6fb5;font-size:1rem}
+.language{border-top:1px solid #e1e6ee;padding-inline:12px}
+.language summary span{margin-left:auto;font-size:.9375rem;color:var(--quiet)}
+.language:not([open]) summary svg{margin-left:0}
+.language[open] summary span{display:none}
+.language [role=radiogroup]{display:flex;flex-wrap:wrap;column-gap:20px}
+.language label{display:flex;align-items:center;min-height:48px;gap:8px;cursor:pointer;font-size:1rem}
+.language input[type=radio]{margin:0;padding:0;width:20px;height:20px;min-height:20px;accent-color:#1c6fb5}
+.event-summary .time.all-day-time{white-space:normal;overflow-wrap:anywhere;flex-shrink:0}
+.review{padding:6px 12px;color:var(--ink);font-weight:600}
+.review p{font-weight:400;white-space:pre-wrap;overflow-wrap:anywhere}
+.stop{flex-wrap:wrap;padding-block:4px}
+.stop .date-chip,.stop .time-chip{white-space:normal;overflow-wrap:anywhere}
+@media(min-width:950px) and (min-height:550px){
+ .shell:has(.calendar-card){max-width:1340px;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-items:start}
+ .shell:has(.calendar-card)>*{grid-column:1/-1}
+ .shell>.calendar-card{grid-column:1;grid-row:span 5;position:sticky;top:64px}
+ .shell:has(.calendar-card) .agenda,.shell:has(.calendar-card) .connection-card{grid-column:2}
+}
+.editable-fields{margin:0;padding:0;border:none;min-width:0}

@@ -1,6 +1,7 @@
+import {locale,ui} from './language.js';
 import { Temporal } from '@js-temporal/polyfill';
 export const KEY = 'ka2le.calendars.web.v1';
-export const localSource = {id:'local', name:'On this browser', color:'#4fae57', writable:true};
+export const localSource = {id:'local', get name(){return ui('On this browser','I den här webbläsaren');}, color:'#4fae57', writable:true};
 export const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 export const today = () => Temporal.Now.plainDateISO().toString();
 export const date = d => Temporal.PlainDate.from(d);
@@ -9,17 +10,18 @@ export const monthStart = d => date(d).with({day:1}).toString();
 export const monday = d => plus(d,1-date(d).dayOfWeek);
 export const monthMove = (d,n) => date(d).add({months:n}).toString();
 export const isoWeek = d => date(d).weekOfYear;
-export const dateLabel = (d,opts={day:'numeric',month:'long'}) => date(d).toLocaleString('en-GB',opts);
+export const dateLabel = (d,opts={day:'numeric',month:'long'}) => date(d).toLocaleString(locale(),opts);
 export function newEvent(day,source='google-default',now=Temporal.Now.plainDateTimeISO()) {
  const start=now.toPlainDate().toString()===day&&now.hour<23?Temporal.PlainDateTime.from(`${day}T${String(now.hour).padStart(2,'0')}:00`).add({hours:1}):Temporal.PlainDateTime.from(`${day}T09:00`),end=start.add({hours:1});
  return {id:crypto.randomUUID(),source,title:'',startDate:start.toPlainDate().toString(),endDate:end.toPlainDate().toString(),startTime:start.toPlainTime().toString({smallestUnit:'minute'}),endTime:end.toPlainTime().toString({smallestUnit:'minute'}),allDay:false,zone:zone(),location:'',notes:''};
 }
-export function destination(preference,sources) {
+export function destination(preference,sources,selected=[]) {
  if(preference!==null && preference!==undefined) return {id:preference,unavailable:!sources.some(s=>s.id===preference&&s.writable)};
  const writable=sources.filter(s=>s.google&&s.writable);
- const primary=writable.filter(s=>s.primary);
- if(primary.length===1)return {id:primary[0].id};
- if(writable.length===1)return {id:writable[0].id};
+ const visible=writable.filter(s=>selected.includes(s.id));
+ for(const pool of [visible.filter(s=>s.primary),writable.filter(s=>s.primary),visible,writable]){
+  if(pool.length===1)return {id:pool[0].id};
+ }
  return {id:'google-default',unavailable:true,ambiguous:writable.length>1};
 }
 export function instant(e,end=false) {
@@ -32,6 +34,8 @@ export function problem(e) {
   if(!/^\d{4}-\d{2}-\d{2}$/.test(e.startDate)||!/^\d{4}-\d{2}-\d{2}$/.test(e.endDate))return 'Choose valid start and end dates.';
   const a=date(e.startDate),b=date(e.endDate);
   if(e.allDay)return Temporal.PlainDate.compare(a,b)>0?'End date must be on or after start.':null;
+  if(!e.startTime)return 'Choose a start time.';
+  if(!e.endTime)return 'Choose an end time.';
   if(Temporal.Instant.compare(instant(e),instant(e,true))>=0)return 'End must be later than start.';
   return null;
  }catch{return 'Check dates, times and time zone. Clock-change gaps or repeated times need an unambiguous time.';}
@@ -77,15 +81,23 @@ function safeEvent(raw) {
  if(strings.some(k=>raw[k].length>100000)||raw.id.length>500||raw.source.length>500)throw Error('Event is too large.');
  const e=Object.fromEntries(strings.map(k=>[k,raw[k]]));e.allDay=raw.allDay;
  for(const k of ['remoteId','etag','createId'])if(typeof raw[k]==='string')e[k]=raw[k];
- e.recurring=!!raw.recurring;return e;
+ e.recurring=!!raw.recurring;
+ // Android's unconfirmed photo drafts can lack even a date. Keep the review
+ // gate and warnings, never import private device image paths.
+ if(raw.reviewRequired===true){
+  e.reviewRequired=true;
+  if(typeof raw.photoWarnings==='string')e.photoWarnings=raw.photoWarnings;
+ }
+ return e;
 }
 export function parseBackup(raw) {
  const data=JSON.parse(raw);if(data.version!==1)throw Error('Unsupported calendar backup version.');
  // Android backups use dd.MM.yyyy; import provider records as unsent drafts, never as completed writes.
- const android=Array.isArray(data.local),conv=e=>android?{...e,source:e.source==='local'?'local':'google-default',startDate:e.startDate.split('.').reverse().join('-'),endDate:e.endDate.split('.').reverse().join('-'),remoteId:undefined,etag:undefined}:e;
+ const android=Array.isArray(data.local),conv=e=>android?{...e,source:e.source==='local'?'local':'google-default',startDate:e.startDate.split('.').reverse().join('-'),endDate:e.endDate.split('.').reverse().join('-'),remoteId:undefined,etag:undefined,createId:undefined}:e;
  const events=android?data.local:data.events,drafts=data.drafts;
  if(!Array.isArray(events)||!Array.isArray(drafts)||events.length+drafts.length>20000)throw Error('Invalid or oversized calendar backup.');
- return {events:events.map(conv).map(safeEvent).filter(e=>e.source==='local'),drafts:drafts.map(conv).map(safeEvent)};
+ const local=events.map(conv).map(safeEvent).filter(e=>e.source==='local');
+ return {events:local.filter(e=>!e.reviewRequired),drafts:[...drafts.map(conv).map(safeEvent),...local.filter(e=>e.reviewRequired)]};
 }
 export function mergeBackup(state,imported) {
  let count=0;
