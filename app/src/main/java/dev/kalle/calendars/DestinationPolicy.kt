@@ -18,6 +18,13 @@ fun newEventDestination(book:Book,sources:List<Source>):NewEventDestination {
         ?: google.singleOrNull()
     if(preferred!=null)return NewEventDestination(preferred.id)
     return NewEventDestination("local",if(google.isEmpty())
-        "No writable Google calendar is available. This event is on this device. Choose its calendar in the event, or restore Google calendar access from Calendars above."
-        else "Several Google calendars are available. This event is on this device until you choose its calendar in the event; that choice becomes the default for new events.")
+        "No writable Google calendar. This device only."
+        else "Several Google calendars. This device only.")
+}
+
+/** Only the implicit local fallback can be acknowledged. Keep account names out of preferences. */
+internal fun NewEventDestination.fallbackKey(sources: List<Source>, canRead: Boolean, canWrite: Boolean): String? {
+    if (source != "local" || notice == null) return null
+    val google = sources.filter { it.accountType == "com.google" }.sortedBy { it.id }
+    return "$source/$canRead/$canWrite/" + google.joinToString { "${it.id}:${it.writable}:${it.primary}" }
 }

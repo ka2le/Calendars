@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp" android:height="64dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <!-- The string meets the February snowman's left twig. -->
+    <path android:strokeColor="#805063" android:strokeWidth="5" android:strokeLineCap="round"
+        android:pathData="M71,257 C91,289 46,314 69,347 Q76,356 70,369"/>
+    <group android:rotation="-7" android:scaleX="0.92" android:scaleY="0.92" android:pivotX="71" android:pivotY="257">
+        <path android:fillColor="#CE2854" android:pathData="M71,249 L81,268 H61Z"/>
+        <path android:fillColor="#F44166" android:pathData="M71,257 C54,243 19,222 19,195 C19,166 54,156 71,181 C88,156 123,166 123,195 C123,222 88,243 71,257Z"/>
+        <path android:strokeColor="#FFB5BE" android:strokeWidth="9" android:strokeLineCap="round"
+            android:pathData="M34,197 Q34,181 49,181"/>
+    </group>
+</vector>

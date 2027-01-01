@@ -32,7 +32,7 @@ class DateWidgetProvider : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, DateWidgetProvider::class.java))
             if (ids.isEmpty()) return
-            val background = scene(context, LocalDate.now().monthValue)
+            val background = scene(context, LocalDate.now())
             ids.forEach { id -> manager.updateAppWidget(id, views(context, background, manager.getAppWidgetOptions(id))) }
         }
 
@@ -78,7 +78,7 @@ class DateWidgetProvider : AppWidgetProvider() {
         }
 
         /** The same 108/72 scene crop, in the rounded-square silhouette of the app shortcut. */
-        private fun scene(context: Context, month: Int): Bitmap {
+        private fun scene(context: Context, date: LocalDate): Bitmap {
             return Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).also { bitmap ->
                 val canvas = Canvas(bitmap)
                 val size = bitmap.width.toFloat()
@@ -91,10 +91,20 @@ class DateWidgetProvider : AppWidgetProvider() {
                     cubicTo(1f, .1f, .9f, 0f, .5f, 0f)
                     close()
                 })
-                canvas.scale(1f / size, 1f / size)
-                context.getDrawable(MonthScenes[month - 1])!!.apply {
-                    setBounds(-64, -64, 320, 320)
+                // Both layers use 512 visible units. Only the launcher background has 128 units of bleed.
+                canvas.scale(1f / 512f, 1f / 512f)
+                val decoration = widgetDecoration(date)
+                val x = decoration?.sceneX ?: 0
+                val y = decoration?.sceneY ?: 0
+                context.getDrawable(MonthScenes[date.monthValue - 1])!!.apply {
+                    setBounds(-128 + x, -128 + y, 640 + x, 640 + y)
                     draw(canvas)
+                }
+                if (decoration != null) {
+                    context.getDrawable(decoration.drawable)!!.apply {
+                        setBounds(0, 0, 512, 512)
+                        draw(canvas)
+                    }
                 }
             }
         }

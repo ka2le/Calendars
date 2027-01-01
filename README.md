@@ -1,6 +1,12 @@
 # Calendars
 
-## Android release — 8 December 2026
+## Android 0.3.1
+
+Overlay workouts, meal plans, alarms, meditation, weather and device time alongside the agenda. Choose the sources you want and transfer calendar data from the updated settings.
+
+[Download the latest release](https://github.com/ka2le/Calendars/releases/latest)
+
+### Earlier release — 8 December 2026
 
 On-device photo-to-event drafts with explicit review, model selection, editable extraction prompt, recipient context, and sensible missing-time defaults. The destination-calendar policy is included in source. See [verified 0.1.2 source and APK notes](RELEASE-2026-12-08.md).
 

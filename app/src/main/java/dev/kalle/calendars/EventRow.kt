@@ -12,6 +12,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.*
@@ -30,17 +32,20 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -49,9 +54,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -68,11 +76,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.drop
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
@@ -88,7 +97,7 @@ import kotlin.math.abs
 @Composable fun EventRow(e: EventDraft, source: Source?, expanded: Boolean, focusNew: Boolean, focused: () -> Unit, expand: () -> Unit, sources: List<Source>, today: LocalDate,
                          modifier: Modifier = Modifier, edit: (EventDraft) -> Unit, changeSource: (String) -> Unit, remove: () -> Unit, pending: Boolean, busy: Boolean,
                          apply: () -> Unit, discard: () -> Unit, systemEdit: () -> Unit, addAnother: () -> Unit,
-                         reveal: Boolean, revealed: () -> Unit, undoEdit: (() -> Unit)? = null, copyEvent: (() -> Unit)? = null,
+                         reveal: Boolean, revealed: () -> Unit, untouchedLocal: Boolean, undoEdit: (() -> Unit)? = null, copyEvent: (() -> Unit)? = null,
                          writeProblem: DeviceCalendars.WriteProblem? = null, recoverWrite: () -> Unit = {}, writeRecoveryLabel: String? = null,
                          photoContext: (@Composable () -> Unit)? = null) {
     val color = sourceColor(source); val writable = source?.writable == true
@@ -112,7 +121,7 @@ import kotlin.math.abs
             when {
                 !expanded -> Summary(e, source, color, pending, writable, today, expand)
                 (!writable && e.providerId != null) || e.recurring -> Details(e, source, color, writable, today, expand, systemEdit)
-                else -> Editor(e, source, sources, color, pending, busy, today, focusNew, focused, expand, edit, changeSource, remove, apply, discard, addAnother, undoEdit, copyEvent, writeProblem?.uncertain == true)
+                else -> Editor(e, source, sources, color, pending, busy, today, focusNew, focused, expand, edit, changeSource, remove, apply, discard, addAnother, undoEdit, copyEvent, writeProblem?.uncertain == true, untouchedLocal)
             }
             writeProblem?.let { problem ->
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -142,9 +151,28 @@ private fun spanText(e: EventDraft, today: LocalDate): String? {
     return if (days.multi) friendlyDate(days.first, today) + " – " + friendlyDate(days.last, today) else null
 }
 
+// A horizontal drag can stay inside the card from down to up. Cancel just that
+// press before clickable sees the release. The list still owns vertical drags.
+private fun Modifier.cancelHorizontalDrag() = pointerInput(Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val slop = viewConfiguration.touchSlop
+        while (true) {
+            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+            if (change.isConsumed) break
+            val delta = change.position - down.position
+            if (abs(delta.x) > slop && abs(delta.x) > abs(delta.y)) {
+                change.consume()
+                break
+            }
+            if (!change.pressed || abs(delta.y) > slop) break
+        }
+    }
+}
+
 @Composable private fun Summary(e: EventDraft, source: Source?, color: Color, pending: Boolean, writable: Boolean, today: LocalDate, expand: () -> Unit) {
     val status = when { e.reviewRequired -> uiText(" · review before saving", " · granska före sparande"); e.recurring -> uiText(" · repeats", " · återkommande"); pending -> uiText(" · unsent draft", " · oskickat utkast"); source != null && !writable -> uiText(" · read-only", " · skrivskyddad"); else -> "" }
-    Row(Modifier.fillMaxWidth().clickable(onClick = expand).height(IntrinsicSize.Min).padding(vertical = 11.dp)) {
+    Row(Modifier.fillMaxWidth().cancelHorizontalDrag().clickable(onClick = expand).height(IntrinsicSize.Min).padding(vertical = 11.dp)) {
         Box(Modifier.padding(start = 10.dp).width(4.dp).fillMaxHeight().background(color, RoundedCornerShape(2.dp)))
         Column(Modifier.weight(1f).padding(start = 11.dp, end = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(e.title.ifBlank { uiText("Untitled event", "Namnlös händelse") }, style = Body.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold), color = if (e.title.isBlank()) Quiet else Ink)
@@ -164,8 +192,10 @@ private fun spanText(e: EventDraft, today: LocalDate): String? {
         }
         Text(e.title.ifBlank { uiText("Untitled event", "Namnlös händelse") }, style = Body.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold), color = Ink)
         Text(whenText(e, today), style = TextStyle(fontFamily = Round, fontWeight = FontWeight.Medium, fontSize = 16.sp, color = shade(color)))
+        e.movedFrom(today)?.let { Text(it, style = Small, color = Quiet) }
         if (e.location.isNotBlank()) Text(e.location, style = Body, color = Ink)
         if (e.notes.isNotBlank()) Text(e.notes, style = Body, color = Quiet)
+        if (source != null) EventAlarms(e, color)
         if (e.recurring && writable) {
             Text(uiText("Edit this occurrence or the whole series in your system calendar.", "Redigera det här tillfället eller hela serien i enhetens kalenderapp."), Modifier.padding(top = 4.dp), style = Small, color = Quiet)
             OutlinedButton(onClick = systemEdit, modifier = Modifier.fillMaxWidth().padding(end = 8.dp)) { Text(uiText("Open system calendar editor", "Öppna enhetens kalenderapp"), color = Ink) }
@@ -186,10 +216,12 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun Editor(e: EventDraft, source: Source?, sources: List<Source>, color: Color, pending: Boolean, busy: Boolean, today: LocalDate, focusNew: Boolean, focused: () -> Unit,
-                               collapse: () -> Unit, edit: (EventDraft) -> Unit, changeSource: (String) -> Unit, remove: () -> Unit, apply: () -> Unit, discard: () -> Unit, addAnother: () -> Unit, undoEdit: (() -> Unit)?, copyEvent: (() -> Unit)?, blockedWrite: Boolean) {
+                               collapse: () -> Unit, edit: (EventDraft) -> Unit, changeSource: (String) -> Unit, remove: () -> Unit, apply: () -> Unit, discard: () -> Unit, addAnother: () -> Unit, undoEdit: (() -> Unit)?, copyEvent: (() -> Unit)?, blockedWrite: Boolean, untouchedLocal: Boolean) {
     val title = remember { FocusRequester() }; val focus = LocalFocusManager.current
     LaunchedEffect(focusNew) { if (focusNew) { title.requestFocus(); focused() } }
-    var locationOpen by remember { mutableStateOf(false) }; var notesOpen by remember { mutableStateOf(false) }; var zoneOpen by remember { mutableStateOf(false) }
+    var locationOpen by rememberSaveable { mutableStateOf(false) }
+    var notesOpen by rememberSaveable { mutableStateOf(false) }
+    var zoneOpen by rememberSaveable { mutableStateOf(false) }
     val local = e.source == "local"
     val showZone = !e.allDay && (zoneOpen || e.zone != ZoneId.systemDefault().id)
     Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 10.dp)) {
@@ -202,7 +234,7 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
                 if (!e.allDay && !showZone) ({ zoneOpen = true }) else null, remove, copyEvent)
             if (!local || e.reviewRequired) CollapseButton(collapse)
         }
-        TitleField(e.title, color, title) { edit(e.copy(title = it)) }
+        TitleField(e.title, color, title, focusNew) { edit(e.copy(title = it)) }
         TimeLine(e, color, today, edit)
         Chips(e, color, !locationOpen && e.location.isEmpty(), !notesOpen && e.notes.isEmpty(), { edit(e.copy(allDay = it)) }, { locationOpen = true }, { notesOpen = true })
         if (locationOpen || e.location.isNotEmpty()) SoftField(e.location, uiText("Location", "Plats"), color, singleLine = true, focusOnStart = locationOpen && e.location.isEmpty()) { edit(e.copy(location = it)) }
@@ -226,6 +258,8 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
             } else problem
             Text(message, Modifier.padding(start = 26.dp, top = 8.dp), style = Small.copy(fontSize = 14.sp), color = if (missingPhotoValue) Quiet else Berry)
         }
+        if (!pending && !e.reviewRequired && (local || e.providerId != null) && (e.providerId != null || e.problem() == null))
+            EventAlarms(e, color)
         FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (local && e.reviewRequired) {
                 TextButton(onClick = discard, enabled = !busy) { Text(uiText("Discard", "Förkasta"), color = Ink) }
@@ -233,7 +267,7 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
             } else if (local) {
                 undoEdit?.let { TextButton(onClick = it) { Text(uiText("Undo edit", "Ångra redigering"), color = Ink) } }
                 if (e.problem() == null) TextButton(onClick = addAnother) { Text(uiText("+ Event", "+ Händelse"), color = Ink) }
-                Button(onClick = { focus.clearFocus(); collapse() }, colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Color.White)) { Text(uiText("Done", "Klar")) }
+                LocalCloseButton(untouchedLocal) { focus.clearFocus(); collapse() }
             } else if (pending || e.providerId == null) {
                 if (e.providerId != null || e.reviewRequired) TextButton(onClick = discard, enabled = !busy && !blockedWrite) { Text(if (e.reviewRequired && e.providerId == null) uiText("Discard", "Förkasta") else uiText("Discard changes", "Förkasta ändringarna"), color = Ink) }
                 Button(onClick = apply, enabled = source?.writable == true && e.problem() == null && !busy && !blockedWrite, modifier = Modifier.widthIn(max = 320.dp),
@@ -246,6 +280,22 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
 }
 
 // ---- Editor pieces ------------------------------------------------------------------------------------------
+
+@Composable private fun LocalCloseButton(untouchedLocal: Boolean, onClick: () -> Unit) {
+    val padding = ButtonDefaults.ContentPadding
+    // Fit the longer label inside Done's usual bounds, allowing growth for larger text.
+    val modifier = if (untouchedLocal) {
+        val direction = LocalLayoutDirection.current
+        val width = rememberTextMeasurer().measure(localCloseLabel(false), MaterialTheme.typography.labelLarge).size.width
+        Modifier.widthIn(min = with(LocalDensity.current) { width.toDp() } +
+            padding.calculateStartPadding(direction) + padding.calculateEndPadding(direction))
+    } else Modifier
+    Button(onClick = onClick, modifier = modifier,
+        contentPadding = if (untouchedLocal) PaddingValues(horizontal = 5.dp, vertical = padding.calculateTopPadding()) else padding,
+        colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Color.White)) {
+        Text(localCloseLabel(untouchedLocal))
+    }
+}
 
 /** Where a new event goes. A single writable calendar is just shown; with several, it's a menu, and the card re-tints. */
 @Composable private fun DestinationPill(source: Source?, sources: List<Source>, color: Color, change: (String) -> Unit) {
@@ -290,10 +340,28 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
     }
 }
 
-@Composable private fun TitleField(value: String, color: Color, requester: FocusRequester, change: (String) -> Unit) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun TitleField(value: String, color: Color, requester: FocusRequester, focusNew: Boolean, change: (String) -> Unit) {
     val focus = LocalFocusManager.current
+    // On a short page with Undo and a notice, only the title may fit once the
+    // keyboard opens. Reveal it once without following later edits or scrolling.
+    val reveal = remember { BringIntoViewRequester() }
+    var pending by remember { mutableStateOf(focusNew) }
+    var active by remember { mutableStateOf(false) }
+    if (pending && active) {
+        val density = LocalDensity.current
+        val bottom = WindowInsets.ime.getBottom(density)
+        if (bottom > 0 && bottom == WindowInsets.imeAnimationTarget.getBottom(density)) {
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                reveal.bringIntoView()
+                pending = false
+            }
+        }
+    }
     val style = TextStyle(fontFamily = Sans, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 28.sp, color = Ink)
-    BasicTextField(value, change, Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp, end = 6.dp).focusRequester(requester), textStyle = style,
+    BasicTextField(value, change, Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp, end = 6.dp)
+        .bringIntoViewRequester(reveal).onFocusChanged { active = it.isFocused }.focusRequester(requester), textStyle = style,
         cursorBrush = SolidColor(shade(color)), keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
         decorationBox = { inner -> Box { if (value.isEmpty()) Text(uiText("Event title", "Händelsens titel"), style = style.copy(color = Quiet.copy(alpha = .6f))); inner() } })
@@ -305,7 +373,7 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
  * the end along, so the event keeps its length. One picker is open at a time.
  */
 @Composable private fun TimeLine(e: EventDraft, color: Color, today: LocalDate, edit: (EventDraft) -> Unit) {
-    var picking by remember { mutableStateOf("") }
+    var picking by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     fun open(which: String) { focus.clearFocus(); picking = if (picking == which) "" else which }
     val start = parseDate(e.startDate); val end = parseDate(e.endDate)
@@ -331,16 +399,22 @@ private fun whenText(e: EventDraft, today: LocalDate): String {
     }
 }
 
-@Composable private fun Stop(color: Color, filled: Boolean, lineAbove: Boolean, lineBelow: Boolean, trailing: String? = null, content: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).drawBehind {
-        val x = 8.dp.toPx(); val cy = size.height / 2; val line = color.copy(alpha = .45f); val w = 2.dp.toPx(); val r = 5.dp.toPx()
+@Composable private fun Stop(color: Color, filled: Boolean, lineAbove: Boolean, lineBelow: Boolean, trailing: String? = null, content: @Composable FlowRowScope.() -> Unit) {
+    FlowRow(Modifier.fillMaxWidth().drawBehind {
+        val x = 8.dp.toPx(); val cy = 26.dp.toPx(); val line = color.copy(alpha = .45f); val w = 2.dp.toPx(); val r = 5.dp.toPx()
         if (lineAbove) drawLine(line, Offset(x, 0f), Offset(x, cy), w)
         if (lineBelow) drawLine(line, Offset(x, cy), Offset(x, size.height), w)
         if (filled) drawCircle(color, r, Offset(x, cy)) else { drawCircle(Color.White, r, Offset(x, cy)); drawCircle(color, r - w / 2, Offset(x, cy), style = Stroke(w)) }
-    }.padding(start = 26.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    }.padding(start = 26.dp, top = 6.dp, bottom = 6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         content()
-        Spacer(Modifier.weight(1f))
-        trailing?.let { Text(it, Modifier.padding(end = 8.dp), style = Small, color = Quiet) }
+        // A weighted FlowRow child reserves its intrinsic minimum before line breaking.
+        // Keep the entire length together, right-aligned on the next line when necessary.
+        trailing?.let {
+            Text(it, Modifier.weight(1f).width(IntrinsicSize.Max).padding(end = 8.dp), softWrap = false, maxLines = 1,
+                style = Small, textAlign = TextAlign.End, color = Quiet)
+        }
     }
 }
 
@@ -367,10 +441,10 @@ private val presetLengths = listOf(15L to "15 min", 30L to "30 min", 60L to "1 h
 
 /**
  * Hour and minute wheels right under the time being changed: flick or tap a number, and the time saves as the
- * wheel settles. Minutes move in fives, plus the event's own odd minute so nothing is lost. The end's wheels
+ * wheel settles after a fling or immediately on a tap. Minutes move in fives, plus the event's own odd minute. The end's wheels
  * come with common lengths, the quickest way to say how long something lasts.
  */
-@Composable private fun TimeWheels(time: LocalTime, color: Color, lineThrough: Boolean, length: Long? = null, pickLength: ((Long) -> Unit)? = null, pick: (LocalTime) -> Unit) {
+@Composable internal fun TimeWheels(time: LocalTime, color: Color, lineThrough: Boolean, length: Long? = null, pickLength: ((Long) -> Unit)? = null, pick: (LocalTime) -> Unit) {
     val initialMinute = remember { time.minute }
     val minutes = remember(time.minute) { ((0..55 step 5).toList() + initialMinute + time.minute).distinct().sorted() }
     Box(Modifier.fillMaxWidth().drawBehind {
@@ -389,29 +463,37 @@ private val presetLengths = listOf(15L to "15 min", 30L to "30 min", 60L to "1 h
     }
 }
 
-@Composable private fun LengthChip(label: String, on: Boolean, color: Color, onClick: () -> Unit) {
+@Composable internal fun LengthChip(label: String, on: Boolean, color: Color, onClick: () -> Unit) {
     Box(Modifier.clip(ChipShape).background(if (on) tint(color, .4f) else Mist).clickable(onClick = onClick).semantics { role = Role.Button; if (on) selected = true }
-        .height(32.dp).widthIn(min = 72.dp).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+        .heightIn(min = 32.dp).widthIn(min = 72.dp).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
         Text(label, style = Small.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), color = Ink)
     }
 }
 
-/** One snapping wheel of numbers; the centre band is the value. Saves when the wheel comes to rest. */
+/** A tap commits synchronously. Only a drag/fling needs to wait for the wheel to settle. */
 @Composable private fun Wheel(values: List<Int>, selected: Int, label: String, color: Color, onChange: (Int) -> Unit) {
     val row = 40.dp
     val state = rememberLazyListState(initialFirstVisibleItemIndex = values.indexOf(selected).coerceAtLeast(0))
     val fling = rememberSnapFlingBehavior(state, SnapPosition.Center)
     val change by rememberUpdatedState(onChange)
     val current by rememberUpdatedState(selected)
-    val scope = rememberCoroutineScope()
     val choices by rememberUpdatedState(values)
     LaunchedEffect(state) {
-        snapshotFlow { state.isScrollInProgress }.collect { moving -> if (!moving) { val v = choices[state.centered().coerceIn(choices.indices)]; if (v != current) change(v) } }
+        snapshotFlow { state.isScrollInProgress }.drop(1).collect { moving ->
+            if (!moving) {
+                val value = choices[state.centered().coerceIn(choices.indices)]
+                if (value != current) change(value)
+            }
+        }
     }
-    LaunchedEffect(selected, values) { val i = values.indexOf(selected); if (i >= 0 && !state.isScrollInProgress && state.centered() != i) state.animateScrollToItem(i) }
+    LaunchedEffect(selected, values) {
+        val index = values.indexOf(selected)
+        if (index >= 0 && !state.isScrollInProgress && state.centered() != index) state.scrollToItem(index)
+    }
     fun adjust(index: Int): Boolean {
         if (index !in values.indices) return false
-        scope.launch { state.scrollToItem(index); change(values[index]) }
+        change(values[index])
+        state.requestScrollToItem(index)
         return true
     }
     Box(Modifier.width(64.dp).height(row * 5).clearAndSetSemantics {
@@ -428,7 +510,7 @@ private val presetLengths = listOf(15L to "15 min", 30L to "30 min", 60L to "1 h
         LazyColumn(Modifier.fillMaxSize(), state = state, flingBehavior = fling, contentPadding = PaddingValues(vertical = row * 2), horizontalAlignment = Alignment.CenterHorizontally) {
             items(values.size) { i ->
                 val v = values[i]; val on = v == selected; val text = v.toString().padStart(2, '0')
-                Box(Modifier.fillMaxWidth().height(row).clickable { scope.launch { state.animateScrollToItem(i); change(v) } }
+                Box(Modifier.fillMaxWidth().height(row).clickable { adjust(i) }
                     .semantics { contentDescription = "$label $text"; if (on) this.selected = true }, contentAlignment = Alignment.Center) {
                     Text(text, style = TextStyle(fontFamily = Round, fontSize = if (on) 22.sp else 17.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (on) Ink else Quiet.copy(alpha = .75f)))
@@ -444,7 +526,7 @@ private fun LazyListState.centered(): Int {
 }
 
 /** The month right under the date being changed: same Monday-first geometry as the calendar above. */
-@Composable private fun DatePicker(selected: LocalDate, today: LocalDate, color: Color, lineThrough: Boolean, pick: (LocalDate) -> Unit) {
+@Composable internal fun DatePicker(selected: LocalDate, today: LocalDate, color: Color, lineThrough: Boolean, pick: (LocalDate) -> Unit) {
     var shown by remember(selected) { mutableStateOf(YearMonth.from(selected)) }
     val mark = if (color.luminance() > .55f) Ink else Color.White
     Box(Modifier.fillMaxWidth().drawBehind {
@@ -490,13 +572,15 @@ private fun LazyListState.centered(): Int {
             }
             Text(uiText("All day", "Hela dagen"), style = Small.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), color = Ink)
         }
-        if (offerLocation) AddChip(uiText("+ Location", "+ Plats"), location)
-        if (offerNotes) AddChip(uiText("+ Notes", "+ Anteckningar"), notes)
+        if (offerLocation) AddChip(uiText("+ Location", "+ Plats"), onClick = location)
+        if (offerNotes) AddChip(uiText("+ Notes", "+ Anteckningar"), onClick = notes)
     }
 }
 
-@Composable private fun AddChip(label: String, onClick: () -> Unit) {
-    Box(Modifier.clip(ChipShape).background(Color.White).clickable(onClick = onClick).heightIn(min = 36.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+@Composable internal fun AddChip(label: String, leading: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+    Row(Modifier.clip(ChipShape).background(Color.White).clickable(onClick = onClick).heightIn(min = 36.dp).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        leading?.invoke()
         Text(label, style = Small.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), color = Ink)
     }
 }

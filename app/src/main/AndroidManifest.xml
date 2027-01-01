@@ -1,13 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.READ_CALENDAR"/>
     <uses-permission android:name="android.permission.WRITE_CALENDAR"/>
+    <!-- Optional screen time uses the Usage Access settings screen. ScreenTime checks
+         OPSTR_GET_USAGE_STATS before querying any events. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions"/>
+    <queries>
+        <package android:name="dev.kalle.appfactory.clock"/>
+        <package android:name="dev.kalle.food"/>
+        <package android:name="dev.kalle.training"/>
+        <package android:name="dev.kalle.onebreath"/>
+        <package android:name="dev.kalle.discgolfdrizzle"/>
+    </queries>
     <!-- Restore date updates after a restart. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application android:label="Calendars" android:icon="@mipmap/ic_launcher" android:theme="@style/AppTheme" android:allowBackup="false" android:supportsRtl="true">
         <uses-native-library android:name="libvndksupport.so" android:required="false"/>
         <uses-native-library android:name="libOpenCL.so" android:required="false"/>
+        <provider android:name=".AlarmEventsProvider" android:authorities="${applicationId}.alarms" android:exported="true"/>
+        <service android:name=".AlarmEventJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
+        <provider android:name=".MealProvider" android:authorities="${applicationId}.meals"
+            android:exported="true" android:grantUriPermissions="false"/>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.photos"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/photo_paths"/>

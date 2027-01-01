@@ -6,6 +6,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
@@ -63,7 +64,7 @@ fun EventDraft.dayRange(): Days? {
     val start = parseDate(startDate) ?: return null
     val end = parseDate(endDate) ?: return Days(start, start)
     if (allDay) return Days(start, if (end.isAfter(start)) end else start)
-    val b = runCatching { bounds() }.getOrNull() ?: return Days(start, start)
+    val b = calendarBounds() ?: return Days(start, start)
     val zone = ZoneId.systemDefault()
     val first = Instant.ofEpochMilli(b.first).atZone(zone).toLocalDate()
     val last = Instant.ofEpochMilli(b.second - 1).atZone(zone).toLocalDate()
@@ -110,4 +111,20 @@ private val dayMonth get() = DateTimeFormatter.ofPattern("EEE d MMM", AppLanguag
 private val dayMonthYear get() = DateTimeFormatter.ofPattern("EEE d MMM yyyy", AppLanguage.locale)
 /** "Tue 1 Dec", with the year only when it isn't this one. */
 fun friendlyDate(d: LocalDate, today: LocalDate): String = d.format(if (d.year == today.year) dayMonth else dayMonthYear)
+
+/** Describe only an actual provider exception. The original slot may be outside the loaded dates. */
+internal fun EventDraft.movedFrom(today: LocalDate, displayZone: ZoneId = ZoneId.systemDefault()): String? {
+    if (!recurring || originalId == null || originalBegin == null || instanceBegin == null) return null
+    val wasAllDay = originalAllDay ?: allDay
+    if (originalBegin == instanceBegin && wasAllDay == allDay) return null
+    val before = Instant.ofEpochMilli(originalBegin).atZone(if (wasAllDay) ZoneOffset.UTC else displayZone)
+    val now = Instant.ofEpochMilli(instanceBegin).atZone(if (allDay) ZoneOffset.UTC else displayZone)
+    val date = before.toLocalDate()
+    val slot = when {
+        wasAllDay -> friendlyDate(date, today) + " · " + uiText("all day", "hela dagen")
+        date == now.toLocalDate() -> before.format(timeFormat)
+        else -> friendlyDate(date, today) + " " + before.format(timeFormat)
+    }
+    return uiText("Moved from $slot", "Flyttad från $slot")
+}
 val longDate: DateTimeFormatter get() = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", AppLanguage.locale)

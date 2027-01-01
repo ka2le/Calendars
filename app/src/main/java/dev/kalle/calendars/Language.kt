@@ -125,14 +125,11 @@ internal fun photoWarningLabel(warning: String): String {
 internal fun retainedMessage(message: String): String {
     if (!AppLanguage.swedish) return message
     return when (message) {
-        "Event deleted in Android Calendar Provider. Account sync is managed by Android." -> "Händelsen har tagits bort från Androids kalenderdatabas. Android hanterar synkroniseringen av kontot."
         "Event saved on this device." -> "Händelsen har sparats på enheten."
-        "Submitted version saved to Android Calendar Provider. Any newer edits remain unsent. Account sync is managed by Android." -> "Den skickade versionen har sparats i Androids kalenderdatabas. Senare ändringar har inte skickats. Android hanterar synkroniseringen av kontot."
         "No system calendar editor is available. Install or enable a calendar app to edit recurring events." -> "Ingen kalenderapp är tillgänglig. Installera eller aktivera en kalenderapp för att redigera återkommande händelser."
-        "Checked Android Calendar Provider: the submitted change is present. Newer edits remain unsent." -> "Ändringen finns i Androids kalenderdatabas. Senare ändringar har inte skickats."
         "Your chosen calendar is unavailable or read-only. This draft keeps its destination; choose a writable calendar in the event or restore calendar access." -> "Den valda kalendern är otillgänglig eller skrivskyddad. Utkastet ligger kvar i den. Välj en kalender som går att redigera i händelsen eller återställ kalenderåtkomsten."
-        "No writable Google calendar is available. This event is on this device. Choose its calendar in the event, or restore Google calendar access from Calendars above." -> "Det finns ingen Google-kalender som går att redigera. Händelsen finns på den här enheten. Välj kalender i händelsen eller återställ åtkomsten till Google under Kalendrar ovan."
-        "Several Google calendars are available. This event is on this device until you choose its calendar in the event; that choice becomes the default for new events." -> "Det finns flera Google-kalendrar. Händelsen finns på den här enheten tills du väljer kalender i händelsen. Den kalendern blir sedan förvald för nya händelser."
+        "No writable Google calendar. This device only." -> "Ingen skrivbar Google-kalender. Bara på den här enheten."
+        "Several Google calendars. This device only." -> "Flera Google-kalendrar. Bara på den här enheten."
         "Enter a photo prompt or restore app default." -> "Ange en fotoinstruktion eller återställ standardinstruktionen."
         "Choose an image model." -> "Välj en bildmodell."
         "Preparing image model…" -> "Förbereder bildmodellen…"

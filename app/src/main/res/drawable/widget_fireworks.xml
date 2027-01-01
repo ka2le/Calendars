@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp" android:height="64dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <!-- Two bursts at different heights leave the middle of the sky for the clock. -->
+    <group android:translateX="105" android:translateY="76" android:scaleX="0.84" android:scaleY="0.84">
+        <path android:strokeColor="#FFCC60" android:strokeWidth="10" android:strokeLineCap="round"
+            android:pathData="M0,-25 V-64 M22,-12 L55,-32 M22,12 L50,28 M0,25 V62 M-22,12 L-55,32 M-22,-12 L-50,-28"/>
+        <path android:strokeColor="#FF8576" android:strokeWidth="9" android:strokeLineCap="round"
+            android:pathData="M13,-22 L25,-43 M25,0 H64 M13,22 L24,41 M-13,22 L-25,43 M-25,0 H-61 M-13,-22 L-28,-48"/>
+        <path android:fillColor="#FFF1B1" android:pathData="M0,-17 L5,-5 L17,0 L5,5 L0,17 L-5,5 L-17,0 L-5,-5Z"/>
+        <path android:strokeColor="#FFE8A1" android:strokeWidth="10" android:strokeLineCap="round"
+            android:pathData="M36,-62 l1,-1 M-35,61 l-1,1 M1,81 v1 M-68,1 h-1"/>
+    </group>
+    <group android:translateX="408" android:translateY="96" android:rotation="13">
+        <path android:strokeColor="#83E1FF" android:strokeWidth="9" android:strokeLineCap="round"
+            android:pathData="M0,-19 V-52 M19,0 H52 M0,19 V52 M-19,0 H-52"/>
+        <path android:strokeColor="#FFA6C0" android:strokeWidth="9" android:strokeLineCap="round"
+            android:pathData="M15,-15 L31,-31 M15,15 L31,31 M-15,15 L-31,31 M-15,-15 L-31,-31"/>
+        <path android:fillColor="#FFE2BC" android:pathData="M0,-11 L11,0 L0,11 L-11,0Z"/>
+        <path android:strokeColor="#C0ECFF" android:strokeWidth="9" android:strokeLineCap="round"
+            android:pathData="M-44,-44 l-1,-1 M44,44 l1,1"/>
+    </group>
+    <path android:fillColor="#FFE395" android:pathData="M300,43 L304,56 L316,60 L304,64 L300,77 L296,64 L284,60 L296,56Z M459,133 L462,143 L472,146 L462,149 L459,159 L456,149 L446,146 L456,143Z"/>
+</vector>

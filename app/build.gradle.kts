@@ -7,8 +7,8 @@ android {
         applicationId = "dev.kalle.calendars"
         minSdk = 28
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.2.0"
+        versionCode = 5
+        versionName = "0.3.1"
         testInstrumentationRunner = "dev.kalle.calendars.AppChecks"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
