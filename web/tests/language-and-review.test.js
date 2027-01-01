@@ -27,7 +27,7 @@ test('interface selection localizes dates, views, validation and source labels w
 test('visible Google choices break ties without overriding an explicit destination',()=>{
  const a={id:'a',google:true,writable:true,primary:true},b={...a,id:'b'};
  assert.equal(destination(null,[a,b],['b']).id,'b');
- assert.equal(destination(null,[a,b],[]).id,'google-default');
+ assert.deepEqual(destination(null,[a,b],[]),{id:'local',fallback:true,ambiguous:true});
  assert.equal(destination(null,[{...a,primary:false},{...b,primary:false}],['a']).id,'a');
  assert.equal(destination('local',[a,b,localSource],['a']).id,'local');
  assert.deepEqual(destination('missing',[a,b],['a']),{id:'missing',unavailable:true});

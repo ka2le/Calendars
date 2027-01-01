@@ -1,4 +1,4 @@
-import {fromGoogle,googleBody,plus,monthStart,monday,today,date} from './model.js';
+import {fromGoogle,googleBody,plus,monthStart,monday,today,date,zone} from './model.js';
 const scopes='https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events';
 export class GoogleCalendar {
  constructor(changed){this.changed=changed;this.sources=[];this.events=[];this.token=null;this.expires=0;this.clientId='';this.status='Google sign-in is not configured.';this.loading=false;this.generation=0;}
@@ -36,7 +36,7 @@ export class GoogleCalendar {
    if(generation!==this.generation)return;
    this.sources=calendars.map(c=>({id:c.id,name:c.summaryOverride||c.summary||'Google Calendar',color:c.backgroundColor||'#2f92dd',writable:['owner','writer'].includes(c.accessRole),google:true,primary:!!c.primary,timeZone:c.timeZone,selected:c.selected}));
    const start=this.range?.start||monday(monthStart(today())),end=this.range?.end||plus(today(),92);
-   const timeMin=date(start).toZonedDateTime('UTC').toInstant().toString(),timeMax=date(plus(end,1)).toZonedDateTime('UTC').toInstant().toString();
+   const timeMin=date(start).toZonedDateTime(zone()).toInstant().toString(),timeMax=date(plus(end,1)).toZonedDateTime(zone()).toInstant().toString();
    const events=[];
    for(const s of this.sources){const rows=await this.all(`calendars/${encodeURIComponent(s.id)}/events?singleEvents=true&orderBy=startTime&maxResults=2500&timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}`);for(const g of rows)if(g.status!=='cancelled'&&g.start&&g.end)events.push(fromGoogle(g,s));}
    if(generation!==this.generation)return;

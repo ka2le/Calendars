@@ -10,9 +10,9 @@ test('new events prefer a verified writable Google primary without altering expl
  assert.equal(destination(secondary.id,[localSource,primary,secondary]).id,secondary.id);
  assert.deepEqual(destination('missing',[localSource,primary]),{id:'missing',unavailable:true});
 });
-test('unavailable or ambiguous Google destination stays unresolved and never silently switches local',()=>{
- assert.equal(destination(null,[localSource]).id,'google-default');
- assert.equal(destination(null,[{...primary,writable:false},localSource]).id,'google-default');
+test('automatic destination falls back locally with notice for absent or ambiguous Google accounts',()=>{
+ assert.deepEqual(destination(null,[localSource]),{id:'local',fallback:true,ambiguous:false});
+ assert.equal(destination(null,[{...primary,writable:false},localSource]).id,'local');
  assert.equal(destination(null,[{...primary,primary:false},secondary]).ambiguous,true);
  assert.equal(destination(null,[secondary]).id,secondary.id);
  assert.equal(newEvent('2026-12-04').source,'google-default');

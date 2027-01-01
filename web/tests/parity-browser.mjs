@@ -3,11 +3,12 @@ import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {initialState,newEvent} from '../src/model.js';
-const out='../verification/web-parity';await mkdir(out,{recursive:true});
+const out=process.env.CALENDAR_QA_OUT||'.qa/web-parity';await mkdir(out,{recursive:true});
 const browser=await chromium.launch({headless:true});
 const results=[],errors=[];
 try{
  const context=await browser.newContext({viewport:{width:412,height:860},timezoneId:'Europe/Budapest'}),page=await context.newPage();
+ page.setDefaultTimeout(7500);await page.clock.setFixedTime(new Date('2026-12-04T08:00:00+01:00'));
  page.on('pageerror',e=>errors.push(e.message));
  await page.goto(process.env.CALENDAR_QA_URL||'http://127.0.0.1:5187/');
  const fixture=initialState();fixture.day='2026-12-04';fixture.month='2026-12-01';fixture.preference='local';fixture.events=[{...newEvent(fixture.day,'local'),id:'reference-walk',title:'Park walk',startTime:'09:00',endTime:'10:00',location:'City park'},{...newEvent(fixture.day,'local'),id:'reference-reading',title:'Reading hour',startTime:'14:00',endTime:'15:00'}];
@@ -56,14 +57,14 @@ try{
  results.push('Portrait → landscape → desktop preserved editing context.');
  await page.getByRole('button',{name:'Calendars',exact:true}).click();
  const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Export backup',exact:true}).click();const download=await downloadPromise;await download.saveAs(out+'/roundtrip.json');
- const second=await browser.newContext({viewport:{width:412,height:860},timezoneId:'Europe/Budapest'}),p2=await second.newPage();await p2.goto(process.env.CALENDAR_QA_URL||'http://127.0.0.1:5187/');await p2.getByRole('button',{name:'Calendars',exact:true}).click();await p2.locator('#import-file').setInputFiles(out+'/roundtrip.json');
+ const second=await browser.newContext({viewport:{width:412,height:860},timezoneId:'Europe/Budapest'}),p2=await second.newPage();p2.setDefaultTimeout(7500);await p2.clock.setFixedTime(new Date('2026-12-04T08:00:00+01:00'));await p2.goto(process.env.CALENDAR_QA_URL||'http://127.0.0.1:5187/');await p2.getByRole('button',{name:'Calendars',exact:true}).click();await p2.locator('#import-file').setInputFiles(out+'/roundtrip.json');
  await p2.getByRole('button',{name:/Park walk — edited/}).click();assert.equal(await p2.getByRole('textbox',{name:'Event title',exact:true}).inputValue(),draft);
  await p2.getByRole('button',{name:'+ Event',exact:true}).first().click();await p2.getByRole('textbox',{name:'Event title',exact:true}).fill('New reference event');
- await p2.getByRole('button',{name:'Use on this browser',exact:true}).click();
+ await p2.getByText('No writable Google calendar. This browser only.',{exact:true}).waitFor();await p2.getByRole('button',{name:'Dismiss'}).click();
  await p2.getByRole('textbox',{name:'Event title',exact:true}).focus();const count=await p2.locator('.event').count();await p2.keyboard.press('Enter');assert.equal(await p2.locator('.event').count(),count);
  await p2.getByRole('button',{name:'Done',exact:true}).click();
  await p2.getByRole('button',{name:'Calendars',exact:true}).click();await p2.locator('#import-file').setInputFiles({name:'future-local.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({version:1,events:[{...newEvent('2030-01-02','local'),id:'reference-future',title:'Future reference event'}],drafts:[]}))});
  await p2.getByLabel('Calendar view',{exact:true}).click();await p2.getByRole('button',{name:'Event view',exact:true}).click();await p2.getByRole('button',{name:/Future reference event/}).waitFor();await second.close();
- results.push('Portable JSON round-trip into a fresh browser context; contextual creation, explicit local destination and native Enter-to-dismiss flow.');
+ results.push('Portable JSON round-trip into a fresh browser context; contextual creation, visible local fallback and native Enter-to-dismiss flow.');
  assert.deepEqual(errors,[]);await writeFile(out+'/browser-results.json',JSON.stringify({results,errors},null,2));console.log(results.join('\n'));
 }finally{await browser.close();}

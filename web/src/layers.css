@@ -1,0 +1,92 @@
+/* CalendarLayers / DayLayers. Reuse the agenda's time gutter and source colours. */
+#filter-menu.active summary{background:#d9ecfb;color:#1c6fb5}
+#filter-menu[open] .popover{width:min(272px,100vw - 24px);top:52px;right:-50px;max-height:calc(100dvh - 74px);overflow-y:auto;overscroll-behavior:contain}
+.top:has(.today:not([hidden])) #filter-menu[open] .popover{right:-98px}
+.filter-head,.filter-head button,#filter-menu label{display:flex;align-items:center}
+.filter-head{margin:0 16px;justify-content:space-between;min-height:44px;border-bottom:1px solid var(--line)}
+#filter-menu .filter-head button{width:auto;padding:6px;color:#1c6fb5}
+#filter-menu label{gap:12px;padding:8px 16px;cursor:pointer;min-height:56px}
+#filter-menu label:hover{background:#1b25400c}
+#filter-menu small{display:block;color:#54647b;font-size:13px;font-weight:400;line-height:1.35}
+#filter-menu .popover>small{margin:8px 16px 2px}
+#filter-menu label>span{flex:1;font-weight:500;overflow-wrap:anywhere}
+#filter-menu .peer-issue{padding:0 16px 8px;overflow-wrap:anywhere;font-size:13px}
+#filter-menu input{flex:none;margin:0}
+.layer-icon{flex:none}
+.month .month-row{height:calc(30px + var(--lanes)*16px + var(--markers) + var(--forecast))}
+.month.compact .month-row{height:calc(56px + var(--markers))}
+.month .month-span{top:calc(29px + var(--forecast) + var(--lane)*16px)}
+.month.compact .month-span{top:auto;bottom:calc(3px + var(--markers) + (1 - var(--lane))*6px)}
+.day .markers{display:grid;grid-template-columns:repeat(2,minmax(0,18px));max-width:100%;position:absolute;bottom:0;align-self:center;justify-items:center}
+.day .markers .layer-icon{width:100%;height:auto;max-height:18px}
+.day .markers .layer-icon:last-child:nth-child(odd){grid-column:1/-1;width:18px}
+.forecast{display:flex;flex:none;justify-content:center;align-items:center;height:18px;gap:1px;font:600 10px/14px Instrument;color:#073f68}
+.forecast svg{flex:0 0 15px}
+.forecast span{background:linear-gradient(to right,#74bbf7 var(--wet),#d4ebff var(--wet));border-radius:8px;flex:0 1 28px;text-align:center;padding:0 1px}
+.day .forecast{margin-top:1px}
+.week-schedule.has-weather .week-days,.week-schedule.has-weather .week-days button{height:60px}
+.week-schedule .week-days button{position:relative}
+.week-days button>.layer-icon{position:absolute;right:0;top:0;width:14px;height:14px}
+.week-rain{position:absolute;width:calc(100% / 7);pointer-events:none}
+.week-schedule .week-layer{text-align:center;padding:1px}
+.week-layer .layer-icon{height:100%;max-height:22px;width:100%;max-width:26px;display:block;margin:auto}
+.overlay .event-summary>span:last-child{padding:9px;display:flex;align-items:center;gap:8px;min-height:60px}
+.overlay .event-summary>span:last-child:before{display:none}
+.overlay .event-summary .meta{color:var(--source)}
+.overlay .layer-icon{width:36px;height:36px}
+.overlay.meals .event-summary>span:last-child{background:#ffe9d4;border-radius:28px}
+.overlay.workouts .event-summary>span:last-child{background:#e2eeff;border-radius:7px}
+.overlay.meditation .event-summary>span:last-child{background:#dbf5ee}
+.overlay .event-summary>span:last-child>span{min-width:0}
+.meal-menu,.hours-menu{position:relative}
+.meal-menu summary,.hours-menu summary{cursor:pointer;display:flex;align-items:center;justify-content:center;min-height:44px}
+.meal-menu summary{width:44px}
+.meal-menu summary:hover .hint,.meal-menu summary:focus-visible .hint{display:block}
+.meal-menu[open] .hint{display:none}
+.meal-menu .popover{min-width:128px}
+.meal-editor .event-head{gap:8px}
+.meal-editor .danger{margin-left:auto}
+.meal-editor .stop{padding-left:0}
+.meal-editor .stop:before,.meal-editor .stop:after{display:none}
+.meal-editor .suggestions:not(:empty){display:flex;flex-direction:column;align-items:stretch;margin:8px}
+.meal-editor .suggestions button{color:#1c6fb5;text-align:left;border-bottom:1px solid var(--line);border-radius:0;padding:8px 0;overflow-wrap:anywhere}
+.hours-menu summary{width:max-content;max-width:100%;color:#1c6fb5;gap:5px;font-weight:600;flex-wrap:wrap}
+.hours-menu summary svg:last-child{width:16px}
+.hours-menu:not([open]) summary svg:last-child{transform:rotate(180deg)}
+.hours-menu .popover{left:0;right:auto;top:100%;width:min(280px,100vw - 40px);max-height:min(340px,65dvh);overflow-y:auto;overscroll-behavior:contain;font-size:13px;overflow-wrap:anywhere;padding-block:12px}
+.hours-menu .popover strong{display:block;font-size:16px;margin:0 12px 8px}
+.hours-menu .popover a{margin-left:12px}
+.hours-menu .popover>div{display:flex;gap:8px;padding:7px 12px;align-items:center}
+.hours-menu .popover>div span{flex:1}
+.hours-menu .popover>div:last-of-type{margin-bottom:8px}
+.search-range{display:flex;gap:6px;align-items:center;padding:0 12px;justify-content:center}
+.search-range button{font:26px/1 Fredoka;width:44px;height:44px;padding:0;border-radius:50%;background:#f0f4f9;flex:none}
+.search-range div{flex:1;text-align:center;overflow-wrap:anywhere}
+.search-range small{display:block}
+.upcoming-date{position:sticky;top:60px;background:#fcfdff;z-index:3;padding-block:10px 6px}
+.agenda:has(.upcoming-date) .event{scroll-margin-top:114px}
+.shell:has(.undo-notice) .agenda{padding-bottom:75px}
+@media(max-width:390px){
+ .top{gap:2px;padding-inline:8px}
+ .top .calendars-toggle{padding-inline:7px}
+ .day-heading{gap:2px;padding-inline:14px}
+ .day-heading .add{padding-inline:14px}
+ .forecast{font-size:9px;gap:0}
+ .forecast svg{flex-basis:13px}
+ .top:has(.today:not([hidden])) #filter-menu[open] .popover{right:-92px}
+}
+@media(max-width:350px){
+ .day-heading{flex-wrap:wrap}
+ .day-heading>div{flex:1 1 110px}
+ .day-heading h2{font-size:21px}
+ .day-heading .add{padding-inline:12px;min-height:44px}
+ .forecast{font-size:8px}
+ .top details>summary{width:42px;padding-inline:8px}
+ .top .today{width:42px;flex:none}
+ .top .calendars-toggle{font-size:14px}
+}
+
+.week-days .forecast{width:100%}
+details.above .popover{bottom:100%;top:auto;overflow-y:auto}
+.meal-menu .popover,.event-menu .popover{overflow-y:auto}
+.month .month-span{ text-overflow:ellipsis }

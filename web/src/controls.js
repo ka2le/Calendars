@@ -1,6 +1,6 @@
 import {ui,weekdays} from './language.js';
 import {Temporal} from '@js-temporal/polyfill';
-import {date,dateLabel,monthStart,monday,plus,monthMove,today,instant,zone,problem} from './model.js';
+import {date,dateLabel,monthStart,monday,plus,monthMove,today,instant,zone,calendarProblem} from './model.js';
 export const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const viewLabels=()=>({month:ui('Month expanded','Månad, utökad'),compact:ui('Month compact','Månad, kompakt'),week:ui('Week view','Vecka'),agenda:ui('Event view','Händelser')});
 export function icon(name){
@@ -20,7 +20,7 @@ export function onColor(color){const rgb=color.match(/[\da-f]{2}/gi)?.map(n=>par
 function spanDays(e){
  try{
   if(e.allDay)return {first:e.startDate,last:e.endDate<e.startDate?e.startDate:e.endDate};
-  if(problem(e))return {first:e.startDate,last:e.startDate};
+  if(calendarProblem(e))return {first:e.startDate,last:e.startDate};
   return {first:instant(e).toZonedDateTimeISO(zone()).toPlainDate().toString(),last:instant(e,true).subtract({nanoseconds:1}).toZonedDateTimeISO(zone()).toPlainDate().toString()};
  }catch{return {first:e.startDate,last:e.startDate};}
 }
